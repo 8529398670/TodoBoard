@@ -16,6 +16,7 @@ import (
 	fiber "github.com/gofiber/fiber/v3"
 
 	apidoc "todoboard/server/apidoc"
+	brand "todoboard/server/brand"
 	config "todoboard/server/config"
 	db "todoboard/server/db"
 	livereload "todoboard/server/livereload"
@@ -178,8 +179,8 @@ func ( handlers *Handlers ) Register( app *fiber.App ) {
 	// mcp_tools.go). Every tool runs at the key's effective role, so this is
 	// the API in another shape, not a wider one.
 	mcp_server := mcp.New( handlers.Settings.Boot().ProjectName , handlers.Version )
-	mcp_server.Instructions = "A board can carry notes (links, documents, an index) and, if its Purpose section is on, a purpose (what it is for and how to work on it). Before working on a board, read them with get_board_notes, or from board.notes and board.purpose in get_board, and work the way any purpose says. When you find or make something the board should remember, add it to the notes with update_board_notes."
 	handlers.registerMCPTools( mcp_server )
+	mcp_server.Instructions = handlers.mcpInstructions
 	handlers.MCP = mcp_server
 
 	handlers.mountDeclared( app )
@@ -196,6 +197,11 @@ func ( handlers *Handlers ) Register( app *fiber.App ) {
 		err = apidoc.Refuse( c , fiber.StatusNotFound , "not found" , "" )
 		return
 	} )
+
+	// The icon in every size, the web manifest and /js/brand.js, made from
+	// app.name, app.accent and app.initials (server/brand). Before the
+	// catch-all, so they win over any file of the same name.
+	brand.New( handlers.Settings , handlers.Static.FS() ).Register( app )
 
 	// Catch-all static serving. Must be registered last -- it matches every
 	// remaining path, so anything added after this line never runs.

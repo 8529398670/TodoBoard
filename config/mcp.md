@@ -91,6 +91,7 @@ Every tool POST /mcp offers. Written by scripts/api_docs.sh from the registered 
 | [`list_shares`](#list_shares) | [`GET /api/boards/{board_id}/shares`](api.md#get-apiboardsboard_idshares) | any key | List a board's share links |
 | [`list_team`](#list_team) | [`GET /api/team`](api.md#get-apiteam) | any key | List team |
 | [`list_trash`](#list_trash) | [`GET /api/boards/{board_id}/trash`](api.md#get-apiboardsboard_idtrash) | any key | List a board's trash |
+| [`mint_api_key`](#mint_api_key) | [`POST /api/keys/self/mint`](api.md#post-apikeysselfmint) | any key | Make a short-lived key for an agent |
 | [`move_folder`](#move_folder) | [`POST /api/folders/{folder_id}/parent`](api.md#post-apifoldersfolder_idparent) | any key | Move a folder |
 | [`order_folders`](#order_folders) | [`POST /api/folders/order`](api.md#post-apifoldersorder) | any key | Order your folders |
 | [`purge_card`](#purge_card) | [`POST /api/boards/{board_id}/trash/{card_id}/delete`](api.md#post-apiboardsboard_idtrashcard_iddelete) | any key | Delete a card for good |
@@ -1575,6 +1576,24 @@ The board's deleted cards, with when and by whom each was deleted. restore_card 
 |---|---|---|---|---|
 | `board` | string or integer | yes |  | The board's id, or its URL slug (the part after /b/), from list_boards. |
 
+## mint_api_key
+
+Makes an agent key: acts as the same account as the calling key, an hour by default (expires_in_minutes, 1-1440, never past the calling key's expiry), with the calling key's role or a lower one. Use it to call this HTTP API directly, with Authorization: Bearer <credential>, for bulk work, large data or a route that has no MCP tool. It is revoked with the calling key, cannot make agent keys itself, and a key holds at most 5 live ones. Answers the key and its credential (shown only now), the server's base_url, the API reference's address and the address that revokes it.
+
+|  |  |
+|---|---|
+| Route | [`POST /api/keys/self/mint`](api.md#post-apikeysselfmint) |
+| Read only | no |
+| Destructive | no |
+
+**Arguments**
+
+| Field | Type | Required | Limits | Description |
+|---|---|---|---|---|
+| `expires_in_minutes` | integer or null | no | 1 to 1440 | 1-1440 (24 hours). Default 60. Never later than the calling key's own expiry. |
+| `name` | string | no | at most 80 characters | A label for the key list. Default: Agent key. |
+| `role` | string | no | one of `admin`, `user`, `viewer` | Default: the calling key's role. May be lower, never higher. |
+
 ## move_folder
 
 Put one of your folders inside another of yours, or back at the top (parent_id 0).
@@ -2474,6 +2493,7 @@ Routes an API key may call that have no tool, and why.
 | [`POST /api/backup/board`](api.md#post-apibackupboard) | A backup file's contents, which the page sends in steps; deliberately not a tool. |
 | [`POST /api/boards/{board_id}/cards/{card_id}/image`](api.md#post-apiboardsboard_idcardscard_idimage) | A file (a picture, a spreadsheet or a backup), which travels over HTTP rather than as a tool answer. |
 | [`POST /api/boards/{board_id}/lists/{list_id}/import`](api.md#post-apiboardsboard_idlistslist_idimport) | A backup file's contents, which the page sends in steps; deliberately not a tool. |
+| [`POST /api/keys/self/revoke`](api.md#post-apikeysselfrevoke) | Revokes the calling key: over MCP it would end the connection's own key. |
 | [`POST /api/keys/self/rotate`](api.md#post-apikeysselfrotate) | Makes an API key's credential, which no MCP tool does. |
 | [`POST /api/logout`](api.md#post-apilogout) | Ends a browser session; a key has none to end. |
 | [`POST /api/logs/events`](api.md#post-apilogsevents) | The browser's own activity reports (track.js), not an action. |

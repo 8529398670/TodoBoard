@@ -84,6 +84,10 @@ type APIKey struct {
 	// one too, and every key this one made, down the chain
 	// (VoidLinksMintedByKeyTx).
 	MintedByKey string `json:"minted_by_key,omitempty"`
+	// AgentKey marks a key another key made for itself (MintAgentKey): the
+	// short-lived key an agent on MCP asks for, so it can call the HTTP API
+	// directly. It always has MintedByKey, and never makes agent keys itself.
+	AgentKey bool `json:"agent_key,omitempty"`
 	// Set by DeleteAPIKey. A deleted key is dead and out of every listing,
 	// but RestoreAPIKey can bring it back for RestoreWindow.
 	SoftDelete
@@ -108,6 +112,8 @@ var (
 	ErrAPIKeyMinted   = errors.New( "a minted key can never make sign-in links" )
 	ErrAPIKeyMintsNot = errors.New( "a minted key can never mint keys" )
 	ErrAPIKeyNotAdmin = errors.New( "only an admin key can mint keys" )
+	ErrAgentKeyMints  = errors.New( "an agent key cannot make agent keys" )
+	ErrAgentKeyLimit  = errors.New( "this key already has the maximum number of live agent keys -- revoke one or let it expire" )
 )
 
 const (
@@ -146,6 +152,16 @@ const (
 
 	// APIKeyMaxBoards bounds a key's board list, which is read on every request.
 	APIKeyMaxBoards = 500
+
+	// AgentKeyMaxPerParent bounds the live agent keys one key holds, so an
+	// agent stuck in a loop cannot fill the account's 25 with them.
+	AgentKeyMaxPerParent = 5
+
+	// AgentKeyDefaultTTL and AgentKeyMaxTTL bound an agent key's life: an
+	// hour unless asked, a day at most. Short is the point: it is a key for
+	// one job, not a standing integration.
+	AgentKeyDefaultTTL = time.Hour
+	AgentKeyMaxTTL     = 24 * time.Hour
 )
 
 // APIKeyTTLFromDays turns a requested lifetime in days into a duration, and
@@ -289,7 +305,7 @@ func NarrowRole( account_role string , key_role string ) ( result string ) {
 // by a credential that dies silently at 3am. It has to be asked for
 // explicitly; the default comes from configuration.
 func IssueAPIKey( store *db.Store , user_id uint64 , name string , role string , ttl time.Duration ) ( credential string , key *APIKey , err error ) {
-	credential , key , err = issueAPIKey( store , user_id , name , role , ttl , 0 , BoardAccessAll , nil , "" , false )
+	credential , key , err = issueAPIKey( store , user_id , name , role , ttl , 0 , BoardAccessAll , nil , "" , false , false )
 	return
 }
 
@@ -305,7 +321,7 @@ func IssueAPIKeyLimited( store *db.Store , user_id uint64 , name string , role s
 // a session, with lineage_key as IssueAPIKeyFor takes it: a key made in a
 // session a key's login link opened answers to that key, and dies with it.
 func IssueOwnAPIKey( store *db.Store , user_id uint64 , lineage_key string , name string , role string , ttl time.Duration , board_access string , board_ids []uint64 ) ( credential string , key *APIKey , err error ) {
-	credential , key , err = issueAPIKey( store , user_id , name , role , ttl , 0 , board_access , board_ids , lineage_key , false )
+	credential , key , err = issueAPIKey( store , user_id , name , role , ttl , 0 , board_access , board_ids , lineage_key , false , false )
 	return
 }
 
@@ -332,7 +348,7 @@ func IssueOwnAPIKey( store *db.Store , user_id uint64 , lineage_key string , nam
 func IssueAPIKeyFor( store *db.Store , actor_id uint64 , lineage_key string , user_id uint64 , name string , role string , ttl time.Duration ) ( credential string , key *APIKey , err error ) {
 	created_by := actor_id
 	if created_by == user_id { created_by = 0 }
-	credential , key , err = issueAPIKey( store , user_id , name , role , ttl , created_by , BoardAccessAll , nil , lineage_key , false )
+	credential , key , err = issueAPIKey( store , user_id , name , role , ttl , created_by , BoardAccessAll , nil , lineage_key , false , false )
 	return
 }
 
@@ -350,7 +366,25 @@ func IssueAPIKeyFor( store *db.Store , actor_id uint64 , lineage_key string , us
 func MintAPIKey( store *db.Store , actor_id uint64 , minted_by_key string , user_id uint64 , name string , role string , ttl time.Duration ) ( credential string , key *APIKey , err error ) {
 	created_by := actor_id
 	if created_by == user_id { created_by = 0 }
-	credential , key , err = issueAPIKey( store , user_id , name , role , ttl , created_by , BoardAccessAll , nil , minted_by_key , true )
+	credential , key , err = issueAPIKey( store , user_id , name , role , ttl , created_by , BoardAccessAll , nil , minted_by_key , true , false )
+	return
+}
+
+// MintAgentKey is a key making a short-lived key for itself, for an agent on
+// MCP to call the HTTP API with (spec KEY-31). parent is the calling key; the
+// new key acts as the same account, records parent as MintedByKey (so it dies
+// with it, and never outlives it), and is marked AgentKey. The role is the
+// caller's to choose and check against the parent's effective role; the
+// account's ceiling still applies here as for every key.
+//
+//   - an agent key cannot make one (ErrAgentKeyMints);
+//   - a key holds at most AgentKeyMaxPerParent live ones (ErrAgentKeyLimit);
+//   - it never gets MayMintKeys or MaySignIn: those refuse a key with
+//     MintedByKey;
+//   - it holds the calling key's board limit, so an agent key reaches no
+//     board its parent cannot.
+func MintAgentKey( store *db.Store , parent *APIKey , name string , role string , ttl time.Duration ) ( credential string , key *APIKey , err error ) {
+	credential , key , err = issueAPIKey( store , parent.UserID , name , role , ttl , 0 , parent.BoardAccess , parent.BoardIDs , parent.ID , false , true )
 	return
 }
 
@@ -395,8 +429,8 @@ func capAtParentTx( tx *db.Tx , key *APIKey ) ( err error ) {
 // owner's own, or came from a shell, and no ladder applies.
 //
 // mint makes it MintAPIKey: the owner is refused outright and the role is
-// capped at the account's rather than refused.
-func issueAPIKey( store *db.Store , user_id uint64 , name string , role string , ttl time.Duration , created_by uint64 , board_access string , board_ids []uint64 , minted_by_key string , mint bool ) ( credential string , key *APIKey , err error ) {
+// capped at the account's rather than refused. agent makes it MintAgentKey.
+func issueAPIKey( store *db.Store , user_id uint64 , name string , role string , ttl time.Duration , created_by uint64 , board_access string , board_ids []uint64 , minted_by_key string , mint bool , agent bool ) ( credential string , key *APIKey , err error ) {
 	// The owner is loaded inside the transaction below rather than taking the
 	// caller's word for the role. Every route into this function -- the HTTP
 	// API, the control socket, the CLI -- then gets the same ceiling without
@@ -421,6 +455,7 @@ func issueAPIKey( store *db.Store , user_id uint64 , name string , role string ,
 		BoardIDs:    board_ids,
 		CreatedBy:   created_by,
 		MintedByKey: minted_by_key,
+		AgentKey:   agent,
 	}
 	if ttl > 0 {
 		expires := now.Add( ttl )
@@ -435,6 +470,9 @@ func issueAPIKey( store *db.Store , user_id uint64 , name string , role string ,
 		owner := &User{}
 		if tx_err = tx.Get( db.BucketUsers , encryption.Uint64ToBytes( user_id ) , owner ); tx_err != nil { return }
 		if tx_err = capAtParentTx( tx , key ); tx_err != nil { return }
+		if agent {
+			if tx_err = agentKeyAllowedTx( tx , minted_by_key ); tx_err != nil { return }
+		}
 		if mint {
 			if tx_err = refuseOwnerTx( tx , user_id ); tx_err != nil { return }
 			key.Role = LowerRole( key.Role , owner.Role )
@@ -489,6 +527,32 @@ func issueAPIKey( store *db.Store , user_id uint64 , name string , role string ,
 		return
 	}
 	credential = key_id + "." + secret
+	return
+}
+
+// agentKeyAllowedTx is MintAgentKey's own rules, inside the issuing
+// transaction so that five concurrent calls cannot all see four live agent
+// keys and all make a fifth.
+func agentKeyAllowedTx( tx *db.Tx , parent_id string ) ( err error ) {
+	parent := &APIKey{}
+	if err = tx.Get( db.BucketAPIKeys , []byte( parent_id ) , parent ); err != nil {
+		if errors.Is( err , db.ErrNotFound ) { err = ErrParentKeyDead }
+		return
+	}
+	if parent.AgentKey {
+		err = ErrAgentKeyMints
+		return
+	}
+	live := 0
+	err = tx.ForEach( db.BucketAPIKeys ,
+		func() any { return &APIKey{} } ,
+		func( id []byte , item any ) bool {
+			if stored := item.( *APIKey ); stored.AgentKey && stored.MintedByKey == parent_id && stored.Live() {
+				live += 1
+			}
+			return true
+		} )
+	if err == nil && live >= AgentKeyMaxPerParent { err = ErrAgentKeyLimit }
 	return
 }
 

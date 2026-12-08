@@ -1,10 +1,10 @@
 # Written by the skill that scaffolded this app; `webserver-upgrade` reads and
 # updates it. Commit it: it is how an update knows where this app started.
 skill: go-webserver
-commit: bdc6937c460d388dac30ddfbba4cabd09688c61b
+commit: 9b49a2287e0b25fc218aeacf50fc0311af34dc5f
 project_name: "TodoBoard"
 slug: todoboard
 module_path: todoboard
 port: 8080
 features: [api_keys, mcp, two_factor, invite_links]
-skipped: [account-cards, backups, bootstrap-grid, busy-buttons, desktop-layout, dismiss-boxes, edit-webhooks, files, keyboard-shortcuts, metrics, rename-files, row-menu, steady-scroll, webhooks]
+skipped: [account-cards, backups, bootstrap-grid, busy-buttons, desktop-layout, dismiss-boxes, edit-webhooks, files, key-mint-button, keyboard-shortcuts, metrics, rename-files, row-menu, steady-scroll, webhooks]

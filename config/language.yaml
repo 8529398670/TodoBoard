@@ -314,6 +314,9 @@ api_keys:
   status_revoked: "revoked"
   status_expired: "expired"
   never: "never"
+  # Keys an agent minted for itself through MCP.
+  status_agent: "agent key"
+  agent_minted_by: "made through MCP by key {key}"
   revoke_button: "Revoke"
   # Empty this string to stop asking for confirmation before revoking.
   revoke_confirm: "Revoke this key? Anything using it stops working immediately."
@@ -1316,6 +1319,7 @@ theme:
   preview_face: "A card"
   preview_face_other: "Another card"
   preset_default: "Default"
+  preset_mono: "Mono"
   preset_ocean: "Ocean"
   preset_forest: "Forest"
   preset_sepia: "Sepia"

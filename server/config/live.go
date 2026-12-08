@@ -236,6 +236,9 @@ func liveConfig( boot *Config , boot_file *File , file *File ) ( next *Config ) 
 	next.Announcement = file.Server.Announcement
 	next.Repo = cleanRepo( file.App.Repo )
 	next.Description = file.App.Description
+	next.Accent = file.App.Accent
+	next.Initials = file.App.Initials
+	next.Look = file.App.Look
 	next.ShowAbout = file.App.ShowAbout
 	next.GoogleClientID = strings.TrimSpace( file.Google.ClientID )
 	next.GoogleClientSecret = strings.TrimSpace( file.Google.ClientSecret )
