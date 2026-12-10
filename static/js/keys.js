@@ -47,8 +47,8 @@ const Keys = {
     // An "admin" entry the server would refuse is worse than no entry at all.
     Dom.show( Dom.get( "key-role-field" ) , me.role !== "viewer" );
     const adminOption = Dom.get( "key-role" ).querySelector( "option[value=admin]" );
-    adminOption.disabled = me.role !== "admin";
-    Dom.show( adminOption , me.role === "admin" );
+    adminOption.disabled = !App.isAdmin( me );
+    Dom.show( adminOption , App.isAdmin( me ) );
     Dom.get( "key-role" ).addEventListener( "change" , this.syncBoardsField.bind( this ) );
     Dom.onSubmit( Dom.get( "create-key-form" ) , this.onCreate.bind( this ) );
     Dom.get( "copy-key-button" ).addEventListener( "click" , this.onCopy.bind( this ) );
@@ -58,7 +58,7 @@ const Keys = {
     await this.refresh();
     this.resetCreatePicker();
 
-    if ( me.role !== "admin" ) return;
+    if ( !App.isAdmin( me ) || me.scope === "c" ) return;
     Dom.show( Dom.get( "admin-keys-panel" ) , true );
     Pager.sortable( "admin-keys-table" , () => this.refreshAll() );
     Pager.search( "admin-keys-table" , "admin-keys-search" , () => this.refreshAll() );
@@ -186,7 +186,7 @@ const Keys = {
       Dom.get( "key-days" ).value = "";
       await this.refresh();
       this.resetCreatePicker();
-      if ( this.me.role === "admin" ) await this.refreshAll();
+      if ( App.inInstanceAdmin() ) await this.refreshAll();
     } catch ( error ) {
       App.showError( error.message );
     }
@@ -197,7 +197,7 @@ const Keys = {
   // picks the owner, and a disabled account cannot hold a new key.
   mayMintFor( user ) {
     if ( user.id === this.me.id || user.owner || user.disabled ) return false;
-    return user.role !== "admin" || this.me.is_owner;
+    return App.mayManage( user );
   },
 
   // Every page of accounts, since an account missing here would lose its
@@ -318,7 +318,7 @@ const Keys = {
             try {
               await Api.setKeyBoards( key.id , boards.access , boards.ids );
               await Keys.refresh();
-              if ( Keys.me.role === "admin" ) await Keys.refreshAll();
+              if ( App.inInstanceAdmin() ) await Keys.refreshAll();
             } catch ( error ) { App.showError( error.message ); }
           } },
         } ),
@@ -403,7 +403,7 @@ const Keys = {
         try {
           await revoke( key.id );
           await Keys.refresh();
-          if ( Keys.me.role === "admin" ) await Keys.refreshAll();
+          if ( App.inInstanceAdmin() ) await Keys.refreshAll();
         } catch ( error ) { App.showError( error.message ); }
       } },
     } );
@@ -472,7 +472,7 @@ const Keys = {
 
   async refreshBoth() {
     await Keys.refresh();
-    if ( Keys.me.role === "admin" ) await Keys.refreshAll();
+    if ( App.inInstanceAdmin() ) await Keys.refreshAll();
   },
 
   async refresh() {
@@ -488,7 +488,7 @@ const Keys = {
       const row = Dom.el( "tr" );
       [
         Keys.nameCell( key , ( id , name , expect ) => Api.renameKey( id , name , expect ) ,
-          async () => { if ( Keys.me.role === "admin" ) await Keys.refreshAll(); } ),
+          async () => { if ( App.inInstanceAdmin() ) await Keys.refreshAll(); } ),
         Dom.el( "td" , { text: key.role } ),
         Dom.el( "td" , { text: Keys.boardsText( key ) } ),
         Keys.statusCell( key ),

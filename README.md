@@ -185,7 +185,7 @@ mints a credential. Only keys are accepted -- a browser session gets 403.
 |---|---|
 | `server/models/board.go`, `card.go` | boards, lists, labels, cards, checklists |
 | `server/models/card_identity.go` | each card's per-board number and ULID |
-| `server/models/share_link.go` | share links (sha256-hashed `<id>.<secret>` credentials) |
+| `server/models/share_link.go` | share links (sha256-hashed `<scope>.<id>.<secret>` credentials; the scope names the instance, and links from before instances keep the two-part `<id>.<secret>` shape while legacy credentials are on) |
 | `server/models/folder.go` | each person's home page folders |
 | `server/models/prefs.go` | notification preferences and per-board/per-card subscriptions |
 | `server/access/` | the one place that decides who may view, edit or manage what |

@@ -81,7 +81,7 @@ func ( handlers *Handlers ) commentCard( c fiber.Ctx , path *cardPath ) ( princi
 func ( handlers *Handlers ) listComments( c fiber.Ctx , in *cardPath ) ( reply *commentsReply , err error ) {
 	principal , board , card , err := handlers.commentCard( c , in )
 	if err != nil { return }
-	comments , list_err := models.ListComments( handlers.Store , board.ID , card.ID )
+	comments , list_err := models.ListComments( handlers.store( c ) , board.ID , card.ID )
 	if list_err != nil {
 		err = list_err
 		return
@@ -148,12 +148,12 @@ func ( handlers *Handlers ) addCommentRule( principal *access.Principal , board 
 	}
 	author_id := uint64( 0 )
 	if principal.IsGuest() == false { author_id = principal.UserID }
-	comment , add_err := models.AddComment( handlers.Store , board.ID , card.ID , author_id , name , text )
+	comment , add_err := models.AddComment( principal.Store , board.ID , card.ID , author_id , name , text )
 	if add_err != nil {
 		refused = modelRefusal( add_err )
 		return
 	}
-	handlers.Notify.CardChanged( board.ID , card.ID , models.CardChange{ Commented: true , Comment: commentSnippet( comment.Text ) , Title: card.Title } , author_id , name )
+	handlers.Notify.CardChanged( principal.Store , board.ID , card.ID , models.CardChange{ Commented: true , Comment: commentSnippet( comment.Text ) , Title: card.Title } , author_id , name )
 	return
 }
 
@@ -168,7 +168,7 @@ func commentSnippet( text string ) ( result string ) {
 func ( handlers *Handlers ) loadComment( c fiber.Ctx , path *commentPath ) ( principal *access.Principal , board *models.Board , comment *models.Comment , err error ) {
 	principal , board , card , err := handlers.commentCard( c , &path.cardPath )
 	if err != nil { return }
-	comment , get_err := models.GetComment( handlers.Store , board.ID , card.ID , path.CommentID )
+	comment , get_err := models.GetComment( handlers.store( c ) , board.ID , card.ID , path.CommentID )
 	if get_err != nil {
 		board , comment = nil , nil
 		err = refuse( fiber.StatusNotFound , "comment_not_found" )
@@ -190,7 +190,7 @@ func ( handlers *Handlers ) editComment( c fiber.Ctx , in *editCommentRequest ) 
 		err = refuse( fiber.StatusForbidden , "forbidden" )
 		return
 	}
-	updated , edit_err := models.EditComment( handlers.Store , board.ID , comment.CardID , comment.ID , in.Text )
+	updated , edit_err := models.EditComment( handlers.store( c ) , board.ID , comment.CardID , comment.ID , in.Text )
 	if edit_err != nil {
 		err = modelErr( edit_err )
 		return
@@ -226,7 +226,7 @@ func ( handlers *Handlers ) removeComment( c fiber.Ctx , in *commentPath ) ( rep
 		err = refuse( fiber.StatusForbidden , "forbidden" )
 		return
 	}
-	if remove_err := models.RemoveComment( handlers.Store , board.ID , comment.CardID , comment.ID ); remove_err != nil {
+	if remove_err := models.RemoveComment( handlers.store( c ) , board.ID , comment.CardID , comment.ID ); remove_err != nil {
 		err = modelErr( remove_err )
 		return
 	}

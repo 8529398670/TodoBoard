@@ -31,7 +31,7 @@ func TestActivityBatchesPerBoard( t *testing.T ) {
 	service , mock , store := setup( t )
 	board , owner , _ := activityBoard( t , store )
 	for _ , title := range []string{ "One" , "Two" , "Three" } {
-		service.Activity( board.ID , owner.ID , "Owner" , "card_added" , map[string]string{ "card": title , "list": "To do" } )
+		service.Activity( store , board.ID , owner.ID , "Owner" , "card_added" , map[string]string{ "card": title , "list": "To do" } )
 	}
 	drain( service )
 	if mock.count() != 0 { t.Fatalf( "sent before the window closed: %v" , mock.last() ) }
@@ -50,7 +50,7 @@ func TestActivityCapsLines( t *testing.T ) {
 	service , mock , store := setup( t )
 	board , owner , _ := activityBoard( t , store )
 	for count := 0 ; count < maxActivityLines + 5 ; count += 1 {
-		service.Activity( board.ID , owner.ID , "Owner" , "card_added" , map[string]string{ "card": "Card " + string( rune( 'A' + count ) ) , "list": "To do" } )
+		service.Activity( store , board.ID , owner.ID , "Owner" , "card_added" , map[string]string{ "card": "Card " + string( rune( 'A' + count ) ) , "list": "To do" } )
 	}
 	drain( service )
 	service.flush( true )
@@ -63,7 +63,7 @@ func TestActivityCapsLines( t *testing.T ) {
 func TestActivityExcludesActor( t *testing.T ) {
 	service , mock , store := setup( t )
 	board , _ , member := activityBoard( t , store )
-	service.Activity( board.ID , member.ID , "Member" , "board_notes" , nil )
+	service.Activity( store , board.ID , member.ID , "Member" , "board_notes" , nil )
 	drain( service )
 	service.flush( true )
 	drain( service )
@@ -73,7 +73,7 @@ func TestActivityExcludesActor( t *testing.T ) {
 func TestActivityRechecksMembership( t *testing.T ) {
 	service , mock , store := setup( t )
 	board , owner , member := activityBoard( t , store )
-	service.Activity( board.ID , owner.ID , "Owner" , "board_notes" , nil )
+	service.Activity( store , board.ID , owner.ID , "Owner" , "board_notes" , nil )
 	drain( service )
 	if _ , err := models.SetMember( store , board.ID , member.ID , "" ); err != nil { t.Fatal( err ) }
 	service.flush( true )
@@ -87,7 +87,7 @@ func TestActivityKeepsDeletedCardTitle( t *testing.T ) {
 	card , err := models.CreateCard( store , board.ID , board.Lists[ 0 ].ID , "Doomed card" , nil , owner.ID , "Owner" )
 	if err != nil { t.Fatal( err ) }
 	if err = models.TrashCard( store , board.ID , card.ID , "Owner" ); err != nil { t.Fatal( err ) }
-	service.Activity( board.ID , owner.ID , "Owner" , "card_trashed" , map[string]string{ "card": card.Title } )
+	service.Activity( store , board.ID , owner.ID , "Owner" , "card_trashed" , map[string]string{ "card": card.Title } )
 	drain( service )
 	service.flush( true )
 	drain( service )
@@ -102,7 +102,7 @@ func TestActivityReplacesChanges( t *testing.T ) {
 	title := "Renamed"
 	_ , change , err := models.PatchCard( store , board.ID , card.ID , &models.CardPatch{ Title: &title } , "Owner" )
 	if err != nil { t.Fatal( err ) }
-	service.CardChanged( board.ID , card.ID , change , owner.ID , "Owner" )
+	service.CardChanged( store , board.ID , card.ID , change , owner.ID , "Owner" )
 	drain( service )
 	service.flush( true )
 	drain( service )
@@ -118,7 +118,7 @@ func TestActivitySkipsAReorder( t *testing.T ) {
 	position := 5.0
 	_ , change , err := models.PatchCard( store , board.ID , card.ID , &models.CardPatch{ Position: &position } , "Owner" )
 	if err != nil { t.Fatal( err ) }
-	service.CardChanged( board.ID , card.ID , change , owner.ID , "Owner" )
+	service.CardChanged( store , board.ID , card.ID , change , owner.ID , "Owner" )
 	drain( service )
 	service.flush( true )
 	drain( service )
@@ -133,7 +133,7 @@ func TestActivityWordsLabelsAndArchive( t *testing.T ) {
 	archived := true
 	_ , change , err := models.PatchCard( store , board.ID , card.ID , &models.CardPatch{ Archived: &archived } , "Owner" )
 	if err != nil { t.Fatal( err ) }
-	service.CardChanged( board.ID , card.ID , change , owner.ID , "Owner" )
+	service.CardChanged( store , board.ID , card.ID , change , owner.ID , "Owner" )
 	drain( service )
 	service.flush( true )
 	drain( service )
@@ -145,7 +145,7 @@ func TestActivityOffByDefault( t *testing.T ) {
 	service , mock , store := setup( t )
 	board , owner , member := activityBoard( t , store )
 	if err := models.SetBoardSubscription( store , member.ID , board.ID , nil ); err != nil { t.Fatal( err ) }
-	service.Activity( board.ID , owner.ID , "Owner" , "board_notes" , nil )
+	service.Activity( store , board.ID , owner.ID , "Owner" , "board_notes" , nil )
 	drain( service )
 	service.flush( true )
 	drain( service )

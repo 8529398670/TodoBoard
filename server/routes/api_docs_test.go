@@ -34,6 +34,7 @@ var notDocumented = map[string]bool{
 	"GET /b/*":     true,
 	"GET /s/*":     true,
 	"GET /print/*": true,
+	"GET /i/:scope": true,
 	"GET /docs/*":  true,
 	"GET /api/*":   true,
 	"GET /*":       true,

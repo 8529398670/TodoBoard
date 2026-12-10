@@ -7,6 +7,7 @@ import (
 	fiber "github.com/gofiber/fiber/v3"
 
 	access "todoboard/server/access"
+	db "todoboard/server/db"
 	models "todoboard/server/models"
 	product "todoboard/server/product"
 )
@@ -29,23 +30,29 @@ func productLink( board *models.Board , card *models.Card ) ( link string ) {
 
 // lookUpProductLater reads a card's product link in the background, after
 // a create or edit has been answered; open pages see the result on their
-// next poll.
-func ( handlers *Handlers ) lookUpProductLater( board *models.Board , card *models.Card ) {
+// next poll. It outlives the request, so it carries the request's scope and
+// borrows that instance's database again when it runs, never the request's
+// handle (spec INST-7).
+func ( handlers *Handlers ) lookUpProductLater( store *db.Store , board *models.Board , card *models.Card ) {
 	if board == nil || card == nil { return }
 	link := productLink( board , card )
 	if link == "" { return }
-	board_id , card_id := board.ID , card.ID
+	board_id , card_id , scope := board.ID , card.ID , store.Scope()
+	stores := handlers.stores( store )
 	go func() {
 		productSlots <- struct{}{}
 		defer func() { <-productSlots }()
-		handlers.lookUpProduct( board_id , card_id , link )
+		later , release , open_err := stores.Open( scope )
+		if open_err != nil { return }
+		defer release()
+		handlers.lookUpProduct( later , board_id , card_id , link )
 	}()
 }
 
 // lookUpProduct reads link and stores what it found on the card; the link
 // in the card's text is swapped for its clean form (see product.CleanURL),
 // and a card titled with nothing but the link is renamed after the product.
-func ( handlers *Handlers ) lookUpProduct( board_id uint64 , card_id uint64 , link string ) ( card *models.Card , err error ) {
+func ( handlers *Handlers ) lookUpProduct( store *db.Store , board_id uint64 , card_id uint64 , link string ) ( card *models.Card , err error ) {
 	ctx , cancel := context.WithTimeout( context.Background() , 25 * time.Second )
 	defer cancel()
 	info , data , image_type , fetch_err := product.Fetch( ctx , link )
@@ -57,7 +64,7 @@ func ( handlers *Handlers ) lookUpProduct( board_id uint64 , card_id uint64 , li
 		found.URL , found.Title , found.Description , found.Price = info.URL , info.Title , info.Description , info.Price
 		if data != nil { image = &models.ProductImage{ ContentType: image_type , Data: data } }
 	}
-	card , err = models.SetCardProduct( handlers.Store , board_id , card_id , link , found , image )
+	card , err = models.SetCardProduct( store , board_id , card_id , link , found , image )
 	return
 }
 
@@ -82,7 +89,7 @@ func ( handlers *Handlers ) refreshProduct( c fiber.Ctx , in *cardPath ) ( reply
 		return
 	}
 	productSlots <- struct{}{}
-	updated , lookup_err := handlers.lookUpProduct( board.ID , card.ID , link )
+	updated , lookup_err := handlers.lookUpProduct( handlers.store( c ) , board.ID , card.ID , link )
 	<-productSlots
 	if lookup_err != nil {
 		err = modelErr( lookup_err )
@@ -114,7 +121,7 @@ func ( handlers *Handlers ) sharedRefreshProduct( c fiber.Ctx , in *cardPath ) (
 func ( handlers *Handlers ) removeProduct( c fiber.Ctx , in *cardPath ) ( reply *fiber.Map , err error ) {
 	principal , board , card , err := handlers.requireCardAt( c , in , access.Edit )
 	if err != nil { return }
-	updated , set_err := models.SetCardProduct( handlers.Store , board.ID , card.ID , "" , nil , nil )
+	updated , set_err := models.SetCardProduct( handlers.store( c ) , board.ID , card.ID , "" , nil , nil )
 	if set_err != nil {
 		err = modelErr( set_err )
 		return
@@ -144,7 +151,7 @@ func ( handlers *Handlers ) sharedRemoveProduct( c fiber.Ctx , in *cardPath ) ( 
 func ( handlers *Handlers ) productImage( c fiber.Ctx , in *cardPath ) ( err error ) {
 	_ , board , card , err := handlers.requireCardAt( c , in , access.View )
 	if err != nil { return }
-	image , get_err := models.GetProductImage( handlers.Store , board.ID , card.ID )
+	image , get_err := models.GetProductImage( handlers.store( c ) , board.ID , card.ID )
 	if get_err != nil || image == nil || product.ImageType( image.Data ) == "" {
 		err = refuse( fiber.StatusNotFound , "product_image_not_found" )
 		return

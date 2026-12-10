@@ -50,7 +50,7 @@ type boardFolderRequest struct {
 // )
 func ( handlers *Handlers ) createFolder( c fiber.Ctx , in *folderRequest ) ( reply *models.Folder , err error ) {
 	if err = refuseLimitedKey( c ); err != nil { return }
-	reply , create_err := models.CreateFolderIn( handlers.Store , security.UserFrom( c ).ID , in.Name , in.ParentID )
+	reply , create_err := models.CreateFolderIn( handlers.store( c ) , security.UserFrom( c ).ID , in.Name , in.ParentID )
 	if create_err != nil { err = modelErr( create_err ) }
 	return
 }
@@ -64,7 +64,7 @@ func ( handlers *Handlers ) createFolder( c fiber.Ctx , in *folderRequest ) ( re
 // )
 func ( handlers *Handlers ) setFolderOrder( c fiber.Ctx , in *folderOrderRequest ) ( reply *okReply , err error ) {
 	if err = refuseLimitedKey( c ); err != nil { return }
-	if order_err := models.SetFolderOrder( handlers.Store , security.UserFrom( c ).ID , in.IDs ); order_err != nil {
+	if order_err := models.SetFolderOrder( handlers.store( c ) , security.UserFrom( c ).ID , in.IDs ); order_err != nil {
 		err = modelErr( order_err )
 		return
 	}
@@ -81,7 +81,7 @@ func ( handlers *Handlers ) setFolderOrder( c fiber.Ctx , in *folderOrderRequest
 // )
 func ( handlers *Handlers ) renameFolder( c fiber.Ctx , in *renameFolderRequest ) ( reply *models.Folder , err error ) {
 	if err = refuseLimitedKey( c ); err != nil { return }
-	reply , rename_err := models.RenameFolder( handlers.Store , security.UserFrom( c ).ID , in.FolderID , in.Name )
+	reply , rename_err := models.RenameFolder( handlers.store( c ) , security.UserFrom( c ).ID , in.FolderID , in.Name )
 	if rename_err != nil { err = modelErr( rename_err ) }
 	return
 }
@@ -96,7 +96,7 @@ func ( handlers *Handlers ) renameFolder( c fiber.Ctx , in *renameFolderRequest 
 // )
 func ( handlers *Handlers ) moveFolder( c fiber.Ctx , in *folderParentRequest ) ( reply *models.Folder , err error ) {
 	if err = refuseLimitedKey( c ); err != nil { return }
-	reply , move_err := models.MoveFolder( handlers.Store , security.UserFrom( c ).ID , in.FolderID , in.ParentID )
+	reply , move_err := models.MoveFolder( handlers.store( c ) , security.UserFrom( c ).ID , in.FolderID , in.ParentID )
 	if move_err != nil { err = modelErr( move_err ) }
 	return
 }
@@ -111,7 +111,7 @@ func ( handlers *Handlers ) moveFolder( c fiber.Ctx , in *folderParentRequest ) 
 // )
 func ( handlers *Handlers ) deleteFolder( c fiber.Ctx , in *folderPath ) ( reply *okReply , err error ) {
 	if err = refuseLimitedKey( c ); err != nil { return }
-	if delete_err := models.DeleteFolder( handlers.Store , security.UserFrom( c ).ID , in.FolderID ); delete_err != nil {
+	if delete_err := models.DeleteFolder( handlers.store( c ) , security.UserFrom( c ).ID , in.FolderID ); delete_err != nil {
 		err = modelErr( delete_err )
 		return
 	}
@@ -131,7 +131,7 @@ func ( handlers *Handlers ) setBoardFolder( c fiber.Ctx , in *boardFolderRequest
 	if err = refuseLimitedKey( c ); err != nil { return }
 	_ , board , err := handlers.boardAt( c , in.BoardID )
 	if err != nil { return }
-	if set_err := models.SetBoardFolder( handlers.Store , security.UserFrom( c ).ID , board.ID , in.FolderID ); set_err != nil {
+	if set_err := models.SetBoardFolder( handlers.store( c ) , security.UserFrom( c ).ID , board.ID , in.FolderID ); set_err != nil {
 		err = modelErr( set_err )
 		return
 	}

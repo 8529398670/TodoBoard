@@ -82,8 +82,8 @@ const ThemeEditor = {
     } );
     Theme.onChange.push( () => mine.render() );
     mine.render();
-    this.ownOnBoards( me );
-    if ( me.role !== "admin" ) return;
+    if ( me.scope !== "c" ) this.ownOnBoards( me );
+    if ( !App.isAdmin( me ) || me.scope === "c" ) return;
     Dom.show( Dom.get( "theme-tabs" ) , true );
     const defaults = this.create( Dom.get( "theme-editor-defaults" ) , {
       kind: "defaults",
@@ -663,7 +663,7 @@ const ThemeEditor = {
       // The preview and anything hard to read first, then the colors.
       const top = [ modeGroup ];
       // Admins: this theme, labels and all, into the defaults for everyone.
-      if ( source.kind === "mine" && self.me && self.me.role === "admin" ) {
+      if ( source.kind === "mine" && self.me && App.isAdmin( self.me ) && self.me.scope !== "c" ) {
         top.push( Dom.el( "button" , { class: "btn btn-sm btn-outline-secondary ms-sm-auto" , attrs: { type: "button" , "data-focus": "to-defaults" } ,
           children: [ Dom.el( "i" , { class: "bi bi-cloud-upload" , attrs: { "aria-hidden": "true" } } ) , Dom.el( "span" , { text: " " + I18n.get( "theme.to_defaults" ) } ) ] ,
           on: { click: () => self.toDefaults( theme ) } } ) );

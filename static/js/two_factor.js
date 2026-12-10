@@ -47,7 +47,7 @@ const TwoFactor = {
 
   init( me ) {
     this.me = me;
-    if ( !me.two_factor_enabled || me.auth !== "session" ) return;
+    if ( !me.two_factor_enabled || me.auth !== "session" || App.isSeat( me ) ) return;
     Dom.show( Dom.get( "two-factor-panel" ) , true );
     Dom.get( "two-factor-start-button" ).addEventListener( "click" , this.onStart.bind( this ) );
     Dom.get( "two-factor-confirm-form" ).addEventListener( "submit" , this.onConfirm.bind( this ) );

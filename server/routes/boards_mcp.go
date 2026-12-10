@@ -87,7 +87,7 @@ func ( handlers *Handlers ) updateBoardNotes( c fiber.Ctx , in *updateBoardNotes
 	if err != nil { return }
 	settings := &models.BoardSettings{ Purpose: in.Purpose , PurposeRev: in.PurposeRev , Notes: in.Notes , NotesRev: in.NotesRev }
 	before := *board
-	updated , update_err := models.UpdateBoardSettings( handlers.Store , board.ID , settings )
+	updated , update_err := models.UpdateBoardSettings( handlers.store( c ) , board.ID , settings )
 	if update_err != nil {
 		err = modelErr( update_err )
 		return
@@ -144,7 +144,7 @@ func ( handlers *Handlers ) findCards( c fiber.Ctx , in *findCardsRequest ) ( re
 		}
 		boards = append( boards , board )
 	} else {
-		summaries , shared , list_err := models.ListBoardsForUser( handlers.Store , principal.UserID )
+		summaries , shared , list_err := models.ListBoardsForUser( handlers.store( c ) , principal.UserID )
 		if list_err != nil {
 			err = list_err
 			return
@@ -168,7 +168,7 @@ func ( handlers *Handlers ) findCards( c fiber.Ctx , in *findCardsRequest ) ( re
 	}
 	hits := []hit{}
 	for _ , board := range boards {
-		cards , list_err := models.ListCards( handlers.Store , board.ID )
+		cards , list_err := models.ListCards( handlers.store( c ) , board.ID )
 		if list_err != nil {
 			err = list_err
 			return

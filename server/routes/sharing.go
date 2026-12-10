@@ -8,6 +8,7 @@ import (
 	access "todoboard/server/access"
 	apidoc "todoboard/server/apidoc"
 	logs "todoboard/server/logs"
+	db "todoboard/server/db"
 	models "todoboard/server/models"
 	security "todoboard/server/security"
 )
@@ -60,22 +61,22 @@ func ( handlers *Handlers ) setBoardMember( c fiber.Ctx , in *memberRequest ) ( 
 		return
 	}
 	was_member := board.RoleOf( in.UserID ) != ""
-	if target , get_err := models.GetUser( handlers.Store , in.UserID ); get_err != nil || target.Disabled() {
+	if target , get_err := models.GetUser( handlers.store( c ) , in.UserID ); get_err != nil || target.Disabled() {
 		if in.Role != "" {
 			err = refuse( fiber.StatusNotFound , "user_not_found" )
 			return
 		}
 	}
-	if _ , set_err := models.SetMember( handlers.Store , board.ID , in.UserID , in.Role ); set_err != nil {
+	if _ , set_err := models.SetMember( handlers.store( c ) , board.ID , in.UserID , in.Role ); set_err != nil {
 		err = modelErr( set_err )
 		return
 	}
 	if was_member == false && in.Role != "" {
-		handlers.Notify.BoardShared( board.ID , in.UserID , principal.UserID , principal.Name )
+		handlers.Notify.BoardShared( principal.Store , board.ID , in.UserID , principal.UserID , principal.Name )
 	}
 	if ( was_member == false ) != ( in.Role == "" ) {
 		name := ""
-		if target , get_err := models.GetUser( handlers.Store , in.UserID ); get_err == nil { name = target.DisplayName }
+		if target , get_err := models.GetUser( handlers.store( c ) , in.UserID ); get_err == nil { name = target.DisplayName }
 		what := "member_removed"
 		if in.Role != "" { what = "member_added" }
 		handlers.activity( principal , board.ID , what , map[string]string{ "name": name } )
@@ -100,22 +101,22 @@ func ( handlers *Handlers ) shareCardWithUser( c fiber.Ctx , in *cardShareReques
 		err = refuse( fiber.StatusNotFound , "card_not_found" )
 		return
 	}
-	before , get_err := models.GetCard( handlers.Store , board.ID , in.CardID )
+	before , get_err := models.GetCard( handlers.store( c ) , board.ID , in.CardID )
 	if get_err != nil {
 		err = modelErr( get_err )
 		return
 	}
-	if target , user_err := models.GetUser( handlers.Store , in.UserID ); user_err != nil || ( target.Disabled() && in.Mode != "" ) {
+	if target , user_err := models.GetUser( handlers.store( c ) , in.UserID ); user_err != nil || ( target.Disabled() && in.Mode != "" ) {
 		err = refuse( fiber.StatusNotFound , "user_not_found" )
 		return
 	}
-	card , share_err := models.ShareCardWithUser( handlers.Store , board.ID , in.CardID , in.UserID , in.Mode , principal.Name )
+	card , share_err := models.ShareCardWithUser( handlers.store( c ) , board.ID , in.CardID , in.UserID , in.Mode , principal.Name )
 	if share_err != nil {
 		err = modelErr( share_err )
 		return
 	}
 	if in.Mode != "" && before.SharedWith[ in.UserID ] == "" && board.RoleOf( in.UserID ) == "" {
-		handlers.Notify.CardShared( board.ID , card.ID , in.UserID , principal.UserID , principal.Name )
+		handlers.Notify.CardShared( principal.Store , board.ID , card.ID , in.UserID , principal.UserID , principal.Name )
 	}
 	payload := cardPayload( card , access.Card( principal , board , card ) , access.Manage )
 	reply = &payload
@@ -155,7 +156,7 @@ func shareLinkPayload( link *models.ShareLink ) ( payload fiber.Map ) {
 func ( handlers *Handlers ) listShareLinks( c fiber.Ctx , in *boardPath ) ( reply *[]fiber.Map , err error ) {
 	_ , board , err := handlers.requireBoardAt( c , in.BoardID , access.Manage )
 	if err != nil { return }
-	links , list_err := models.ListShareLinks( handlers.Store , board.ID )
+	links , list_err := models.ListShareLinks( handlers.store( c ) , board.ID )
 	if list_err != nil {
 		err = internalFailure( list_err )
 		return
@@ -164,7 +165,7 @@ func ( handlers *Handlers ) listShareLinks( c fiber.Ctx , in *boardPath ) ( repl
 	for _ , link := range links {
 		row := shareLinkPayload( link )
 		// Editors make quick links, and only the owner sees this list.
-		if user , get_err := models.GetUser( handlers.Store , link.CreatedBy ); get_err == nil { row[ "created_by_name" ] = user.DisplayName }
+		if user , get_err := models.GetUser( handlers.store( c ) , link.CreatedBy ); get_err == nil { row[ "created_by_name" ] = user.DisplayName }
 		result = append( result , row )
 	}
 	reply = &result
@@ -203,7 +204,7 @@ func ( handlers *Handlers ) createShareLink( c fiber.Ctx , in *shareLinkRequest 
 	}
 	principal , board , err := handlers.requireBoardAt( c , in.BoardID , access.Manage )
 	if err != nil { return }
-	credential , link , issue_err := models.IssueShareLink( handlers.Store , board.ID , in.CardID , in.ListID , in.VisibleListIDs , in.Mode , in.Label , in.Days , principal.UserID )
+	credential , link , issue_err := models.IssueShareLink( handlers.store( c ) , board.ID , in.CardID , in.ListID , in.VisibleListIDs , in.Mode , in.Label , in.Days , principal.UserID )
 	if issue_err != nil {
 		err = modelErr( issue_err )
 		return
@@ -259,7 +260,7 @@ func ( handlers *Handlers ) quickShareCard( c fiber.Ctx , in *cardPath ) ( reply
 		err = refuse( fiber.StatusNotFound , "card_not_found" )
 		return
 	}
-	credential , _ , share_err := models.QuickShareLink( handlers.Store , board.ID , in.CardID , principal.UserID )
+	credential , _ , share_err := models.QuickShareLink( handlers.store( c ) , board.ID , in.CardID , principal.UserID )
 	if share_err != nil {
 		err = modelErr( share_err )
 		return
@@ -268,8 +269,8 @@ func ( handlers *Handlers ) quickShareCard( c fiber.Ctx , in *cardPath ) ( reply
 	return
 }
 
-func ( handlers *Handlers ) shareLinkOnBoard( link_id string , board *models.Board ) ( link *models.ShareLink , err error ) {
-	found , get_err := models.GetShareLink( handlers.Store , link_id )
+func ( handlers *Handlers ) shareLinkOnBoard( store *db.Store , link_id string , board *models.Board ) ( link *models.ShareLink , err error ) {
+	found , get_err := models.GetShareLink( store , link_id )
 	if get_err != nil || found.BoardID != board.ID {
 		err = refuse( fiber.StatusNotFound , "share_link_not_found" )
 		return
@@ -289,9 +290,9 @@ func ( handlers *Handlers ) shareLinkOnBoard( link_id string , board *models.Boa
 func ( handlers *Handlers ) revokeShareLink( c fiber.Ctx , in *shareLinkPath ) ( reply *okReply , err error ) {
 	_ , board , err := handlers.requireBoardAt( c , in.BoardID , access.Manage )
 	if err != nil { return }
-	link , err := handlers.shareLinkOnBoard( in.LinkID , board )
+	link , err := handlers.shareLinkOnBoard( handlers.store( c ) , in.LinkID , board )
 	if err != nil { return }
-	if revoke_err := models.RevokeShareLink( handlers.Store , link.ID ); revoke_err != nil {
+	if revoke_err := models.RevokeShareLink( handlers.store( c ) , link.ID ); revoke_err != nil {
 		err = modelErr( revoke_err )
 		return
 	}
@@ -310,9 +311,9 @@ func ( handlers *Handlers ) revokeShareLink( c fiber.Ctx , in *shareLinkPath ) (
 func ( handlers *Handlers ) deleteShareLink( c fiber.Ctx , in *shareLinkPath ) ( reply *okReply , err error ) {
 	_ , board , err := handlers.requireBoardAt( c , in.BoardID , access.Manage )
 	if err != nil { return }
-	link , err := handlers.shareLinkOnBoard( in.LinkID , board )
+	link , err := handlers.shareLinkOnBoard( handlers.store( c ) , in.LinkID , board )
 	if err != nil { return }
-	if delete_err := models.DeleteShareLink( handlers.Store , link.ID ); delete_err != nil {
+	if delete_err := models.DeleteShareLink( handlers.store( c ) , link.ID ); delete_err != nil {
 		err = modelErr( delete_err )
 		return
 	}
@@ -340,7 +341,7 @@ func ( handlers *Handlers ) sharedInfo( c fiber.Ctx , in *apidoc.None ) ( reply 
 		reply = &fiber.Map{ "board_id": link.BoardID , "card_id": link.CardID , "mode": link.Mode , "quick": true }
 		return
 	}
-	board , get_err := models.GetBoard( handlers.Store , link.BoardID )
+	board , get_err := models.GetBoard( handlers.store( c ) , link.BoardID )
 	if get_err != nil {
 		err = refuse( fiber.StatusNotFound , "share_link_invalid" )
 		return

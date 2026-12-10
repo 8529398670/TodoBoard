@@ -6,6 +6,7 @@ import (
 	debug "runtime/debug"
 	time "time"
 
+	db "todoboard/server/db"
 	models "todoboard/server/models"
 )
 
@@ -31,9 +32,9 @@ type Notice struct {
 // repeats a notice to a target that already has it.
 type Channel interface {
 	Name() string
-	// Targets is where this person can be reached this way. None means not
-	// at all.
-	Targets( user_id uint64 , prefs *models.UserPrefs ) []any
+	// Targets is where this person, an account in store's instance, can be
+	// reached this way. None means not at all.
+	Targets( store *db.Store , user_id uint64 , prefs *models.UserPrefs ) []any
 	Send( ctx context.Context , target any , notice Notice ) error
 }
 
@@ -79,7 +80,7 @@ func ( channel *pushoverChannel ) Name() ( result string ) {
 	return
 }
 
-func ( channel *pushoverChannel ) Targets( user_id uint64 , prefs *models.UserPrefs ) ( targets []any ) {
+func ( channel *pushoverChannel ) Targets( _ *db.Store , user_id uint64 , prefs *models.UserPrefs ) ( targets []any ) {
 	if prefs.PushoverUserKey == "" || prefs.WantsPushover() == false { return }
 	targets = []any{ pushoverTarget{ user: prefs.PushoverUserKey , device: prefs.PushoverDevice } }
 	return

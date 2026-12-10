@@ -548,7 +548,8 @@ progress { accent-color: var(--app-second); }
   margin: 0 auto;
   min-width: 0;
 }
-.app-sidebar .nav-link { display: flex; align-items: center; gap: 0.6rem; }
+/* max-width: a long name under Account ends in an ellipsis instead of widening the sidebar. */
+.app-sidebar .nav-link { display: flex; align-items: center; gap: 0.6rem; max-width: 100%; }
 .app-sidebar .nav-link .bi { font-size: 1.1rem; }
 .sidebar-heading {
   margin: 1rem 0 0.25rem;

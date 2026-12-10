@@ -5,6 +5,7 @@ import (
 	strings "strings"
 	time "time"
 
+	db "todoboard/server/db"
 	models "todoboard/server/models"
 )
 
@@ -20,6 +21,7 @@ import (
 const maxActivityLines = 20
 
 type pendingActivity struct {
+	scope   string
 	boardID uint64
 	userID  uint64
 	since   time.Time
@@ -29,11 +31,12 @@ type pendingActivity struct {
 
 // Activity reports something that happened on a board. what names its wording
 // in language.yaml (push.activity_<what>), and values fill it in.
-func ( service *Service ) Activity( board_id uint64 , actor_id uint64 , actor_name string , what string , values map[string]string ) {
-	service.publish( event{ kind: eventActivity , boardID: board_id , actorID: actor_id , actorName: actor_name , what: what , values: values } )
+// store is the request's own database: only its scope goes with the event.
+func ( service *Service ) Activity( store *db.Store , board_id uint64 , actor_id uint64 , actor_name string , what string , values map[string]string ) {
+	service.publish( event{ scope: store.Scope() , kind: eventActivity , boardID: board_id , actorID: actor_id , actorName: actor_name , what: what , values: values } )
 }
 
-func ( service *Service ) handleActivity( item event ) {
+func ( service inScope ) handleActivity( item event ) {
 	board , err := models.GetBoard( service.store , item.boardID )
 	if err != nil { return }
 	what := ""
@@ -88,13 +91,15 @@ func containsUser( user_ids []uint64 , target uint64 ) ( result bool ) {
 	return
 }
 
-func ( service *Service ) queueActivity( board_id uint64 , user_id uint64 , line string ) {
+func ( service inScope ) queueActivity( board_id uint64 , user_id uint64 , line string ) {
 	service.mutex.Lock()
 	defer service.mutex.Unlock()
-	key := fmt.Sprintf( "%d/%d" , board_id , user_id )
+	// Per instance: board and account ids repeat across instances.
+	scope := service.store.Scope()
+	key := fmt.Sprintf( "%s/%d/%d" , scope , board_id , user_id )
 	entry := service.activity[ key ]
 	if entry == nil {
-		entry = &pendingActivity{ boardID: board_id , userID: user_id , since: service.now() }
+		entry = &pendingActivity{ scope: scope , boardID: board_id , userID: user_id , since: service.now() }
 		service.activity[ key ] = entry
 	}
 	if containsString( entry.lines , line ) == false {
@@ -111,7 +116,7 @@ func ( service *Service ) queueActivity( board_id uint64 , user_id uint64 , line
 
 // sendActivity asks again who may hear this: someone can have left the board
 // or changed their mind while the window was open.
-func ( service *Service ) sendActivity( entry *pendingActivity ) {
+func ( service inScope ) sendActivity( entry *pendingActivity ) {
 	board , err := models.GetBoard( service.store , entry.boardID )
 	if err != nil || board.RoleOf( entry.userID ) == "" { return }
 	prefs := service.prefsFor( entry.userID )

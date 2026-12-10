@@ -91,7 +91,7 @@ const Password = {
 
   init( me ) {
     this.me = me;
-    if ( !me.passwords_enabled || me.password_blocked || me.auth !== "session" ) return;
+    if ( !me.passwords_enabled || me.password_blocked || me.auth !== "session" || App.isSeat( me ) ) return;
     Dom.show( Dom.get( "password-panel" ) , true );
     Dom.get( "password-form" ).addEventListener( "submit" , this.onSave.bind( this ) );
     Dom.get( "password-remove-button" ).addEventListener( "click" , this.onRemove.bind( this ) );

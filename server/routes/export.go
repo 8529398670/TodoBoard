@@ -48,7 +48,7 @@ func ( handlers *Handlers ) exportBoard( c fiber.Ctx , in *exportBoardRequest ) 
 		err = refuse( fiber.StatusBadRequest , "invalid_input" )
 		return
 	}
-	cards , list_err := models.ListCards( handlers.Store , board.ID )
+	cards , list_err := models.ListCards( handlers.store( c ) , board.ID )
 	if list_err != nil {
 		err = list_err
 		return
@@ -97,7 +97,7 @@ func ( handlers *Handlers ) exportLocation( principal *access.Principal , zone s
 	}
 	location = time.UTC
 	if principal.IsGuest() == false {
-		if prefs , prefs_err := models.GetUserPrefs( handlers.Store , principal.UserID ); prefs_err == nil { location = prefs.Location() }
+		if prefs , prefs_err := models.GetUserPrefs( principal.Store , principal.UserID ); prefs_err == nil { location = prefs.Location() }
 	}
 	return
 }
@@ -160,7 +160,7 @@ func ( handlers *Handlers ) exportTable( principal *access.Principal , board *mo
 		if name == "" { name = label.Color }
 		labels[ label.ID ] = name
 	}
-	person := handlers.personNamer()
+	person := handlers.personNamer( principal.Store )
 
 	for _ , list := range board.SortedLists() {
 		if list_only != 0 && list.ID != list_only { continue }

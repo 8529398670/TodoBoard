@@ -14,6 +14,48 @@
 const App = {
   currentUser: null,
 
+  // admin and instance_admin both have an admin's powers (spec INST-25).
+  isAdminRole( role ) {
+    return role === "admin" || role === "instance_admin";
+  },
+
+  isAdmin( me ) {
+    return this.isAdminRole( me.role );
+  },
+
+  // The owner inside an instance (spec INST-21): signed in from the Instances
+  // screen, with no password, PIN, two-factor or login link of its own.
+  isSeat( me ) {
+    return me.kind === "owner";
+  },
+
+  // Whether this page shows the instance's own admin screens: an admin,
+  // inside an instance (control has none).
+  inInstanceAdmin() {
+    return Boolean( this.currentUser ) && this.isAdmin( this.currentUser ) && this.currentUser.scope !== "c";
+  },
+
+  // The ladder, as the server keeps it (spec INST-26): nobody acts on the
+  // owner; only the owner on an instance admin; an instance admin or the
+  // owner on an admin; any admin on a user or a viewer. The server checks
+  // again; this only decides which buttons to offer.
+  mayManage( user ) {
+    const me = this.currentUser;
+    if ( user.owner ) return false;
+    if ( me.is_owner ) return true;
+    if ( user.role === "instance_admin" ) return false;
+    if ( user.role === "admin" ) return me.account_role === "instance_admin";
+    return true;
+  },
+
+  // The roles the Users screen's picker offers: instance_admin is the
+  // owner's to give.
+  rolesOffered() {
+    const roles = [ "user" , "viewer" , "admin" ];
+    if ( this.currentUser.is_owner ) roles.push( "instance_admin" );
+    return roles;
+  },
+
   async init() {
     Panel.bind();
     try {
@@ -232,28 +274,44 @@ const App = {
 
     // Each screen owns its own file and its own init(). The boards come
     // first: they are what most visits are for.
+    // The owner's control session holds no instance's data: no boards, no
+    // files, no MCP, no accounts but the owner's (spec INST-8). The server
+    // answers every board route there with a 404, so those screens are not
+    // started, and the Instances screen is where it lands.
+    const inControl = me.scope === "c";
     Track.init( me );
     Fresh.init( me );
-    await Home.init( me );
-    UserSettings.render( Dom.get( "user-settings-root" ) , me );
-    Live.init( me );
+    if ( inControl ) {
+      Nav.fallback = "instances";
+      [ "home" , "display-settings" , "notifications" , "google-panel" , "backup-panel" ].forEach( ( id ) => Dom.show( Dom.get( id ) , false ) );
+    } else {
+      await Home.init( me );
+      UserSettings.render( Dom.get( "user-settings-root" ) , me );
+      Live.init( me );
+    }
     // Side by side: the wait is the slowest screen, not all of them added up.
     const loading = [];
     loading.push( ThemeEditor.init( me ) );
-    loading.push( NotifySettings.init( me ) );
-    loading.push( GoogleSettings.init( me ) );
-    Pin.init( me );
+    if ( !inControl ) {
+      loading.push( NotifySettings.init( me ) );
+      loading.push( GoogleSettings.init( me ) );
+      Pin.init( me );
+    }
     LoginLink.init( me );
     Password.init( me );
     TwoFactor.init( me );
     loading.push( Sessions.init( me ) );
-    Backup.initAccount( me );
+    if ( !inControl ) Backup.initAccount( me );
     loading.push( Keys.init( me ) );
     loading.push( Portal.init( me ) );
-    Mcp.init( me );
-    About.init( me );
 
-    if ( me.role === "admin" ) {
+    About.init( me );
+    loading.push( Instances.init( me ) );
+    if ( !inControl ) {
+      Mcp.init( me );
+    }
+
+    if ( this.isAdmin( me ) && !inControl ) {
       Dom.show( Dom.get( "admin-panel" ) , true );
       LoginLinks.fill( Dom.get( "new-uses" ) , Dom.get( "new-expires" ) );
       Dom.onSubmit( Dom.get( "create-user-form" ) , this.onCreateUser.bind( this ) );
@@ -262,10 +320,12 @@ const App = {
       Dom.get( "copy-admin-key-button" ).addEventListener( "click" , function () { Dom.copy( Dom.get( "admin-key-value" ) ); } );
       Pager.search( "users-table" , "users-search" , () => this.refreshUsers() );
       Pager.sortable( "users-table" , () => this.refreshUsers() );
-      // Only the owner gets the Logs, Jobs and server Settings screens; each
-      // init checks is_owner.
       loading.push( this.refreshUsers() );
       loading.push( Invites.init( me ) );
+    }
+    if ( this.isAdmin( me ) ) {
+      // Only the owner gets the Jobs, Webhooks and Settings screens, and the
+      // owner and instance admins the Logs; each init checks.
       loading.push( Logs.init( me ) );
       loading.push( Jobs.init( me ) );
       loading.push( Settings.init( me ) );
@@ -329,7 +389,7 @@ const App = {
   labelProfile() {
     const user = this.currentUser;
     const label = I18n.get( "nav.account" );
-    const who = user.display_name + " (" + user.role + ")";
+    const who = user.display_name + " (" + ( I18n.get( "admin.role_" + user.role ) || user.role ) + ")";
     const link = Dom.get( "profile-link" );
     link.setAttribute( "title" , label ? label + " · " + who : who );
   },
@@ -451,39 +511,49 @@ const App = {
   moreActions( user , isSelf , isProtected ) {
     const me = this.currentUser;
     const items = [];
-    // Only the owner renames an admin.
-    if ( user.role !== "admin" || me.is_owner ) {
+    // Who may act on whom follows the server's ladder (App.mayManage): the
+    // owner on anyone but the owner, an instance admin on admins and below,
+    // an admin on users and viewers.
+    const manages = this.mayManage( user );
+    if ( manages || ( isSelf && me.is_owner ) ) {
       items.push( { key: "admin.rename_button" , action: () => this.renameUser( user ) } );
     }
     // Nobody changes their own role; the owner is always an admin; only the
-    // owner takes an admin's rights away.
-    if ( !isProtected && user.role === "user" ) {
-      items.push( { key: "admin.make_admin_button" , action: () => this.confirmed( "admin.make_admin_confirm" , user , () => Api.setUserRole( user.id , "admin" ) , "admin.role_changed_toast" , { role: I18n.get( "admin.role_admin" ) } ) } );
-      // A viewer reads everything and changes nothing (portal contract v2).
-      items.push( { key: "admin.make_viewer_button" , action: () => this.confirmed( "admin.make_viewer_confirm" , user , () => Api.setUserRole( user.id , "viewer" ) , "admin.role_changed_toast" , { role: I18n.get( "admin.role_viewer" ) } ) } );
+    // owner makes or unmakes an instance admin.
+    const roleItem = ( role , buttonKey , questionKey ) => ( { key: buttonKey , action: () => this.confirmed( questionKey , user , () => Api.setUserRole( user.id , role ) , "admin.role_changed_toast" , { role: I18n.get( "admin.role_" + role ) } ) } );
+    if ( !isProtected && manages ) {
+      if ( user.role === "user" ) {
+        items.push( roleItem( "admin" , "admin.make_admin_button" , "admin.make_admin_confirm" ) );
+        // A viewer reads everything and changes nothing (portal contract v2).
+        items.push( roleItem( "viewer" , "admin.make_viewer_button" , "admin.make_viewer_confirm" ) );
+      }
+      if ( user.role === "viewer" ) {
+        items.push( roleItem( "user" , "admin.make_user_button" , "admin.make_user_from_viewer_confirm" ) );
+      }
+      if ( user.role === "admin" ) {
+        items.push( roleItem( "user" , "admin.make_user_button" , "admin.make_user_confirm" ) );
+        if ( me.is_owner ) items.push( roleItem( "instance_admin" , "admin.make_instance_admin_button" , "admin.make_instance_admin_confirm" ) );
+      }
+      if ( user.role === "instance_admin" ) {
+        items.push( roleItem( "admin" , "admin.make_admin_button" , "admin.make_admin_confirm" ) );
+      }
     }
-    if ( !isProtected && user.role === "viewer" ) {
-      items.push( { key: "admin.make_user_button" , action: () => this.confirmed( "admin.make_user_from_viewer_confirm" , user , () => Api.setUserRole( user.id , "user" ) , "admin.role_changed_toast" , { role: I18n.get( "admin.role_user" ) } ) } );
-    }
-    if ( !isProtected && user.role === "admin" && me.is_owner ) {
-      items.push( { key: "admin.make_user_button" , action: () => this.confirmed( "admin.make_user_confirm" , user , () => Api.setUserRole( user.id , "user" ) , "admin.role_changed_toast" , { role: I18n.get( "admin.role_user" ) } ) } );
-    }
-    // Devices, on the server's ladder: nobody else sees the owner's, and
-    // only the owner sees another admin's.
-    const seesSessions = me.is_owner || user.id === me.id || user.role !== "admin";
+    // Devices, on the server's ladder.
+    const seesSessions = isSelf || manages;
     if ( me.auth === "session" && seesSessions ) {
       items.push( { key: "admin.sessions_button" , action: () => Sessions.showFor( user ) } );
     }
-    if ( user.login_link ) {
+    if ( user.login_link && !user.owner && ( isSelf || manages ) ) {
       items.push( { key: "login_links.cancel_button" , action: () => this.confirmed( "login_links.cancel_confirm" , user , () => Api.cancelLoginLink( user.id ) , "login_links.cancelled_toast" ) } );
     }
     // Resetting 2FA follows deleting's rules: not yourself, not the owner,
-    // and another admin's only by the owner.
-    if ( user.two_factor && !isProtected && ( user.role !== "admin" || me.is_owner ) ) {
+    // and only someone above them on the ladder.
+    if ( user.two_factor && !isProtected && manages ) {
       items.push( { key: "admin.reset_two_factor_button" , danger: true , action: () => this.confirmed( "admin.reset_two_factor_confirm" , user , () => Api.resetTwoFactor( user.id ) , "admin.two_factor_reset_toast" ) } );
     }
-    // Whether one account may use a password is the owner's call.
-    if ( me.is_owner && me.passwords_enabled && !isSelf ) {
+    // Whether one account may use a password is the owner's call, or an
+    // instance admin's inside their instance.
+    if ( ( me.is_owner || me.account_role === "instance_admin" ) && me.passwords_enabled && !isSelf && manages ) {
       items.push( user.password_blocked
         ? { key: "admin.allow_password_button" , action: () => this.confirmed( "admin.allow_password_confirm" , user , () => Api.setPasswordAccess( user.id , true ) , "admin.password_allowed_toast" ) }
         : { key: "admin.block_password_button" , danger: true , action: () => this.confirmed( "admin.block_password_confirm" , user , () => Api.setPasswordAccess( user.id , false ) , "admin.password_blocked_toast" ) } );
@@ -506,8 +576,9 @@ const App = {
       const form = Dom.el( "form" , { attrs: { autocomplete: "off" } } );
       const name = Dom.el( "input" , { class: "form-control" , attrs: { maxlength: "80" , required: "" , placeholder: T( "api_keys.name_placeholder" ) } } );
       form.appendChild( Ui.field( "api_keys.name_label" , name ) );
-      // Only an admin's key can be an admin key.
-      const role = user.role === "admin" ? Ui.select( [
+      // Only an admin's key can be an admin key (an instance admin's keys
+      // are admin keys at most).
+      const role = App.isAdminRole( user.role ) ? Ui.select( [
         { value: "user" , text: T( "api_keys.role_user" ) },
         { value: "admin" , text: T( "api_keys.role_admin" ) },
       ] , "user" ) : null;
@@ -560,7 +631,10 @@ const App = {
       const statusKey = user.expired ? "admin.status_expired" : user.disabled ? "admin.status_disabled" : "admin.status_active";
       const statusTone = user.expired ? "warning" : user.disabled ? "secondary" : "success";
 
-      const reissueButton = Dom.el( "button" , {
+      // Links follow the ladder (App.mayManage): nobody reissues the owner's,
+      // and the server refuses the rest anyway.
+      const mayLink = !user.owner && ( user.id === App.currentUser.id || App.mayManage( user ) );
+      const reissueButton = !mayLink ? null : Dom.el( "button" , {
         class: "btn btn-sm btn-outline-secondary",
         text: I18n.get( "admin.reissue_button" ),
         on: { click: function () { App.reissueFor( user ); } },
@@ -618,7 +692,7 @@ const App = {
 
       // Deleting removes the account and everything it held, for good. Any
       // admin may delete a user; only the owner may delete another admin.
-      const canDelete = !isProtected && ( user.role !== "admin" || App.currentUser.is_owner );
+      const canDelete = !isProtected && App.mayManage( user );
       const deleteButton = !canDelete ? null : Dom.el( "button" , {
         class: "btn btn-sm btn-outline-danger",
         text: I18n.get( "admin.delete_button" ),
@@ -634,7 +708,8 @@ const App = {
       } );
 
       const ownerLabel = I18n.get( "admin.owner_label" );
-      const roleText = user.owner && ownerLabel !== "" ? user.role + " (" + ownerLabel + ")" : user.role;
+      const roleName = I18n.get( "admin.role_" + user.role ) || user.role;
+      const roleText = user.owner && ownerLabel !== "" ? roleName + " (" + ownerLabel + ")" : roleName;
 
       // The name, with the username under it once they have set a password.
       const nameCell = [ Dom.el( "div" , { text: user.display_name } ) ];

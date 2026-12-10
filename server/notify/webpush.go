@@ -18,6 +18,7 @@ import (
 	encryption "todoboard/server/encryption"
 	models "todoboard/server/models"
 	product "todoboard/server/product"
+	scoped "todoboard/server/scoped"
 )
 
 // webPushHosts are the push services browsers use. An endpoint comes from the
@@ -54,8 +55,11 @@ const (
 )
 
 type webPushChannel struct {
-	store   *db.Store
-	keys    *models.VAPIDKeys
+	// stores is how a delivery reaches its browser's instance again: a
+	// subscription lives in one instance's database, under that instance's
+	// VAPID keys.
+	stores  scoped.Stores
+	keys    func( store *db.Store ) ( *models.VAPIDKeys , error )
 	subject string
 	client  *http.Client
 	allowed func( endpoint string ) bool
@@ -76,9 +80,15 @@ func webPushSubject( cfg *config.Config ) ( subject string ) {
 	return
 }
 
-func newWebPushChannel( store *db.Store , cfg *config.Config , keys *models.VAPIDKeys ) ( channel *webPushChannel ) {
+// webPushTarget is one browser, in the instance its subscription is in.
+type webPushTarget struct {
+	scope        string
+	subscription *models.PushSubscription
+}
+
+func newWebPushChannel( stores scoped.Stores , cfg *config.Config , keys func( store *db.Store ) ( *models.VAPIDKeys , error ) ) ( channel *webPushChannel ) {
 	channel = &webPushChannel{
-		store:   store,
+		stores:  stores,
 		keys:    keys,
 		subject: webPushSubject( cfg ),
 		client:  product.NewPublicClient( 15 * time.Second ),
@@ -93,25 +103,33 @@ func ( channel *webPushChannel ) Name() ( result string ) {
 	return
 }
 
-func ( channel *webPushChannel ) Targets( user_id uint64 , prefs *models.UserPrefs ) ( targets []any ) {
+func ( channel *webPushChannel ) Targets( store *db.Store , user_id uint64 , prefs *models.UserPrefs ) ( targets []any ) {
 	if prefs.WantsDevices() == false { return }
-	subscriptions , err := models.ListPushSubscriptions( channel.store , user_id )
+	subscriptions , err := models.ListPushSubscriptions( store , user_id )
 	if err != nil { return }
-	for _ , subscription := range subscriptions { targets = append( targets , subscription ) }
+	for _ , subscription := range subscriptions { targets = append( targets , webPushTarget{ scope: store.Scope() , subscription: subscription } ) }
 	return
 }
 
-func ( channel *webPushChannel ) forget( subscription *models.PushSubscription ) {
-	if err := models.DeletePushSubscription( channel.store , subscription.UserID , subscription.ID ); err != nil {
+func ( channel *webPushChannel ) forget( store *db.Store , subscription *models.PushSubscription ) {
+	if err := models.DeletePushSubscription( store , subscription.UserID , subscription.ID ); err != nil {
 		log.Printf( "[notify] could not remove a dead browser: %v" , err )
 	}
 }
 
 func ( channel *webPushChannel ) Send( ctx context.Context , target any , notice Notice ) ( err error ) {
-	subscription := target.( *models.PushSubscription )
+	to := target.( webPushTarget )
+	subscription := to.subscription
+	// The browser's instance, borrowed for this one send: gone or offline
+	// by now, the notice goes nowhere.
+	store , release , err := channel.stores.Open( to.scope )
+	if err != nil { return fmt.Errorf( "%w: instance %q: %v" , ErrRejected , to.scope , err ) }
+	defer release()
+	keys , err := channel.keys( store )
+	if err != nil { return fmt.Errorf( "%w: no web push keys: %v" , ErrRejected , err ) }
 	// Asked again here: the list can have shrunk since this was saved.
 	if channel.allowed( subscription.Endpoint ) == false {
-		channel.forget( subscription )
+		channel.forget( store , subscription )
 		return fmt.Errorf( "%w: push service not allowed" , ErrRejected )
 	}
 	payload , err := json.Marshal( map[string]string{
@@ -126,7 +144,7 @@ func ( channel *webPushChannel ) Send( ctx context.Context , target any , notice
 
 	parsed , err := url.Parse( subscription.Endpoint )
 	if err != nil { return }
-	authorization , err := encryption.VAPIDAuthorization( channel.keys.Private , channel.keys.Public , parsed.Scheme + "://" + parsed.Host , channel.subject , channel.now() )
+	authorization , err := encryption.VAPIDAuthorization( keys.Private , keys.Public , parsed.Scheme + "://" + parsed.Host , channel.subject , channel.now() )
 	if err != nil { return }
 
 	request , err := http.NewRequestWithContext( ctx , http.MethodPost , subscription.Endpoint , bytes.NewReader( body ) )
@@ -149,12 +167,12 @@ func ( channel *webPushChannel ) Send( ctx context.Context , target any , notice
 
 	switch {
 	case response.StatusCode >= 200 && response.StatusCode < 300:
-		if mark_err := models.MarkPushDelivered( channel.store , subscription , channel.now() ); mark_err != nil {
+		if mark_err := models.MarkPushDelivered( store , subscription , channel.now() ); mark_err != nil {
 			log.Printf( "[notify] could not note a delivery: %v" , mark_err )
 		}
 	case response.StatusCode == http.StatusNotFound || response.StatusCode == http.StatusGone:
 		// The browser dropped this subscription, and it will not be back.
-		channel.forget( subscription )
+		channel.forget( store , subscription )
 		err = fmt.Errorf( "%w: browser is gone" , ErrRejected )
 	case response.StatusCode == http.StatusTooManyRequests || response.StatusCode >= 500:
 		err = &retryableError{ status: response.StatusCode , detail: response.Status , after: retryAfter( response ) }

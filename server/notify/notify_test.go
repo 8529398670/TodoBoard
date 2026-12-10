@@ -15,6 +15,7 @@ import (
 	db "todoboard/server/db"
 	language "todoboard/server/language"
 	models "todoboard/server/models"
+	scoped "todoboard/server/scoped"
 )
 
 // mockPushover records every message it is sent.
@@ -78,7 +79,7 @@ func setup( t *testing.T ) ( service *Service , mock *mockPushover , store *db.S
 	lang , err := language.Parse( raw )
 	if err != nil { t.Fatal( err ) }
 
-	service = New( store , cfg , lang )
+	service = New( scoped.Single( store ) , cfg , lang )
 	return
 }
 
@@ -141,7 +142,7 @@ func TestAssignAndChangeNotifications( t *testing.T ) {
 	// Owner assigns Bob: Bob hears, the owner (the actor) does not.
 	assignees := []uint64{ bob.ID }
 	_ , change , _ := models.PatchCard( store , board.ID , card.ID , &models.CardPatch{ Assignees: &assignees } , "Owner" )
-	service.CardChanged( board.ID , card.ID , change , owner.ID , "Owner" )
+	service.CardChanged( store , board.ID , card.ID , change , owner.ID , "Owner" )
 	drain( service )
 	if mock.count() != 1 || mock.last()[ "title" ] != "Assigned to you: Titrate" {
 		t.Fatalf( "expected one assignment push, got %d: %v" , mock.count() , mock.last() )
@@ -155,9 +156,9 @@ func TestAssignAndChangeNotifications( t *testing.T ) {
 	done := true
 	list := board.Lists[ 1 ].ID
 	_ , change , _ = models.PatchCard( store , board.ID , card.ID , &models.CardPatch{ ListID: &list } , "guest:Sam" )
-	service.CardChanged( board.ID , card.ID , change , 0 , "guest:Sam" )
+	service.CardChanged( store , board.ID , card.ID , change , 0 , "guest:Sam" )
 	_ , change , _ = models.PatchCard( store , board.ID , card.ID , &models.CardPatch{ Done: &done } , "guest:Sam" )
-	service.CardChanged( board.ID , card.ID , change , 0 , "guest:Sam" )
+	service.CardChanged( store , board.ID , card.ID , change , 0 , "guest:Sam" )
 	drain( service )
 	if mock.count() != 1 {
 		t.Fatalf( "changes must wait for the debounce window, got %d pushes" , mock.count() )
@@ -175,7 +176,7 @@ func TestAssignAndChangeNotifications( t *testing.T ) {
 	models.SetCardSubscription( store , owner.ID , board.ID , card.ID , &models.EventSet{ Changes: true } )
 	not_done := false
 	_ , change , _ = models.PatchCard( store , board.ID , card.ID , &models.CardPatch{ Done: &not_done } , "Bob" )
-	service.CardChanged( board.ID , card.ID , change , bob.ID , "Bob" )
+	service.CardChanged( store , board.ID , card.ID , change , bob.ID , "Bob" )
 	drain( service )
 	service.flush( true )
 	drain( service )
@@ -267,7 +268,7 @@ func TestSharedNotificationRespectsPreference( t *testing.T ) {
 	withKey( t , store , bob.ID )
 	board , _ := models.CreateBoard( store , owner.ID , "Lab" , []string{ "L" } )
 
-	service.BoardShared( board.ID , bob.ID , owner.ID , "Owner" )
+	service.BoardShared( store , board.ID , bob.ID , owner.ID , "Owner" )
 	drain( service )
 	if mock.count() != 1 || mock.last()[ "title" ] != "Board shared with you: Lab" {
 		t.Fatalf( "expected a share push, got %d %v" , mock.count() , mock.last() )
@@ -276,7 +277,7 @@ func TestSharedNotificationRespectsPreference( t *testing.T ) {
 	prefs , _ := models.GetUserPrefs( store , bob.ID )
 	prefs.SharedWithMe = false
 	models.SaveUserPrefs( store , bob.ID , prefs )
-	service.BoardShared( board.ID , bob.ID , owner.ID , "Owner" )
+	service.BoardShared( store , board.ID , bob.ID , owner.ID , "Owner" )
 	drain( service )
 	if mock.count() != 1 {
 		t.Errorf( "share pushes were switched off, got %d" , mock.count() )

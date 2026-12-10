@@ -12,6 +12,7 @@ import (
 
 	db "todoboard/server/db"
 	models "todoboard/server/models"
+	scoped "todoboard/server/scoped"
 )
 
 const (
@@ -51,7 +52,7 @@ func withWebPush( t *testing.T , service *Service , store *db.Store ) ( mock *mo
 	t.Cleanup( server.Close )
 	keys , err := models.EnsureVAPIDKeys( store )
 	if err != nil { t.Fatal( err ) }
-	channel = &webPushChannel{ store: store , keys: keys , subject: "mailto:ops@example.com" , client: server.Client() , now: time.Now ,
+	channel = &webPushChannel{ stores: scoped.Single( store ) , keys: func( *db.Store ) ( *models.VAPIDKeys , error ) { return keys , nil } , subject: "mailto:ops@example.com" , client: server.Client() , now: time.Now ,
 		allowed: func( string ) bool { return true } }
 	service.lanes = append( service.lanes , newLane( channel ) )
 	endpoint = server.URL + "/push/abc"
@@ -94,7 +95,7 @@ func TestWebPushRequestShape( t *testing.T ) {
 	subscription , err := models.SavePushSubscription( store , owner.ID , endpoint , browserP256dh , browserAuth , "Laptop" )
 	if err != nil { t.Fatal( err ) }
 	notice := Notice{ Title: strings.Repeat( "t" , 500 ) , Body: strings.Repeat( "b" , 5000 ) , Path: "/b/plans" , Topic: "board-1" , TTL: time.Hour }
-	if err = channel.Send( context.Background() , subscription , notice ); err != nil { t.Fatal( err ) }
+	if err = channel.Send( context.Background() , webPushTarget{ subscription: subscription } , notice ); err != nil { t.Fatal( err ) }
 	if mock.count() != 1 { t.Fatalf( "%d requests" , mock.count() ) }
 	sent := mock.requests[ 0 ]
 	if sent.Header.Get( "Content-Encoding" ) != "aes128gcm" { t.Errorf( "encoding: %q" , sent.Header.Get( "Content-Encoding" ) ) }
@@ -111,7 +112,7 @@ func TestUrgentNoticeAsksForHighUrgency( t *testing.T ) {
 	owner , _ := models.CreateUser( store , "Owner" , models.RoleAdmin )
 	subscription , err := models.SavePushSubscription( store , owner.ID , endpoint , browserP256dh , browserAuth , "Phone" )
 	if err != nil { t.Fatal( err ) }
-	if err = channel.Send( context.Background() , subscription , Notice{ Title: "Due" , Urgent: true } ); err != nil { t.Fatal( err ) }
+	if err = channel.Send( context.Background() , webPushTarget{ subscription: subscription } , Notice{ Title: "Due" , Urgent: true } ); err != nil { t.Fatal( err ) }
 	if got := mock.requests[ 0 ].Header.Get( "Urgency" ); got != "high" { t.Errorf( "urgency: %q" , got ) }
 }
 
@@ -123,7 +124,7 @@ func TestGoneDeviceIsRemoved( t *testing.T ) {
 		owner , _ := models.CreateUser( store , "Owner" , models.RoleAdmin )
 		subscription , err := models.SavePushSubscription( store , owner.ID , endpoint , browserP256dh , browserAuth , "" )
 		if err != nil { t.Fatal( err ) }
-		if err = channel.Send( context.Background() , subscription , Notice{ Title: "t" } ); errors.Is( err , ErrRejected ) == false { t.Errorf( "%d: %v" , status , err ) }
+		if err = channel.Send( context.Background() , webPushTarget{ subscription: subscription } , Notice{ Title: "t" } ); errors.Is( err , ErrRejected ) == false { t.Errorf( "%d: %v" , status , err ) }
 		if found , _ := models.ListPushSubscriptions( store , owner.ID ); len( found ) != 0 { t.Errorf( "%d left the browser in place" , status ) }
 	}
 }
@@ -135,7 +136,7 @@ func TestWebPushRetriesAServerError( t *testing.T ) {
 	owner , _ := models.CreateUser( store , "Owner" , models.RoleAdmin )
 	subscription , err := models.SavePushSubscription( store , owner.ID , endpoint , browserP256dh , browserAuth , "" )
 	if err != nil { t.Fatal( err ) }
-	err = channel.Send( context.Background() , subscription , Notice{ Title: "t" } )
+	err = channel.Send( context.Background() , webPushTarget{ subscription: subscription } , Notice{ Title: "t" } )
 	var retry *retryableError
 	if errors.As( err , &retry ) == false { t.Errorf( "got %v" , err ) }
 	if found , _ := models.ListPushSubscriptions( store , owner.ID ); len( found ) != 1 { t.Errorf( "a bad moment removed the browser" ) }
@@ -148,7 +149,7 @@ func TestRefusedEndpointIsNotSentTo( t *testing.T ) {
 	owner , _ := models.CreateUser( store , "Owner" , models.RoleAdmin )
 	subscription , err := models.SavePushSubscription( store , owner.ID , endpoint , browserP256dh , browserAuth , "" )
 	if err != nil { t.Fatal( err ) }
-	if err = channel.Send( context.Background() , subscription , Notice{ Title: "t" } ); errors.Is( err , ErrRejected ) == false { t.Errorf( "got %v" , err ) }
+	if err = channel.Send( context.Background() , webPushTarget{ subscription: subscription } , Notice{ Title: "t" } ); errors.Is( err , ErrRejected ) == false { t.Errorf( "got %v" , err ) }
 	if mock.count() != 0 { t.Errorf( "sent to a refused host" ) }
 }
 
@@ -173,7 +174,7 @@ func TestChannelsPushoverWebBothNeither( t *testing.T ) {
 	assignees := []uint64{ both.ID , web.ID , only_pushover.ID , neither.ID }
 	_ , change , err := models.PatchCard( store , board.ID , card.ID , &models.CardPatch{ Assignees: &assignees } , "Owner" )
 	if err != nil { t.Fatal( err ) }
-	service.CardChanged( board.ID , card.ID , change , owner.ID , "Owner" )
+	service.CardChanged( store , board.ID , card.ID , change , owner.ID , "Owner" )
 	drain( service )
 	if pushover.count() != 2 { t.Errorf( "%d through Pushover" , pushover.count() ) }
 	if browser.count() != 2 { t.Errorf( "%d to browsers" , browser.count() ) }
@@ -199,7 +200,7 @@ func TestDeliveryChoice( t *testing.T ) {
 			prefs.PushoverUserKey = userKey
 			prefs.NotifyVia = item.via
 			if err := models.SaveUserPrefs( store , owner.ID , prefs ); err != nil { t.Fatal( err ) }
-			if err := service.Test( owner.ID , prefs ); err != nil { t.Fatal( err ) }
+			if err := service.Test( store , owner.ID , prefs ); err != nil { t.Fatal( err ) }
 			if pushover.count() != item.pushover { t.Errorf( "%d through Pushover" , pushover.count() ) }
 			if browser.count() != item.browser { t.Errorf( "%d to browsers" , browser.count() ) }
 			saved , _ := models.GetUserPrefs( store , owner.ID )
@@ -216,8 +217,8 @@ func TestChoiceWithNothingBehindItReachesNobody( t *testing.T ) {
 	if _ , err := models.SavePushSubscription( store , owner.ID , endpoint , browserP256dh , browserAuth , "" ); err != nil { t.Fatal( err ) }
 	prefs := models.DefaultUserPrefs()
 	prefs.NotifyVia = models.NotifyViaPushover
-	if service.Reachable( owner.ID , prefs ) { t.Errorf( "reachable with no key" ) }
-	if err := service.Test( owner.ID , prefs ); errors.Is( err , ErrNoTarget ) == false { t.Errorf( "got %v" , err ) }
+	if service.Reachable( store , owner.ID , prefs ) { t.Errorf( "reachable with no key" ) }
+	if err := service.Test( store , owner.ID , prefs ); errors.Is( err , ErrNoTarget ) == false { t.Errorf( "got %v" , err ) }
 }
 
 func TestReminderReachesWebPush( t *testing.T ) {
@@ -240,5 +241,5 @@ func TestTestReportsNoTarget( t *testing.T ) {
 	owner , _ := models.CreateUser( store , "Owner" , models.RoleAdmin )
 	prefs , err := models.GetUserPrefs( store , owner.ID )
 	if err != nil { t.Fatal( err ) }
-	if err = service.Test( owner.ID , prefs ); errors.Is( err , ErrNoTarget ) == false { t.Errorf( "got %v" , err ) }
+	if err = service.Test( store , owner.ID , prefs ); errors.Is( err , ErrNoTarget ) == false { t.Errorf( "got %v" , err ) }
 }

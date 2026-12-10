@@ -10,6 +10,7 @@ import (
 
 	language "todoboard/server/language"
 	models "todoboard/server/models"
+	scoped "todoboard/server/scoped"
 	notify "todoboard/server/notify"
 )
 
@@ -42,12 +43,12 @@ func TestSubscriptionWarningWithBrowserDevice( t *testing.T ) {
 	fixture := newMCPFixture( t )
 	cfg := *fixture.cfg
 	cfg.WebPush = true
-	fixture.handlers.Notify = notify.New( fixture.store , &cfg , nil )
+	fixture.handlers.Notify = notify.New( scoped.New( fixture.handlers.Instances ) , &cfg , nil )
 	prefs := models.DefaultUserPrefs()
-	if fixture.handlers.canReceive( fixture.owner.ID , prefs ) { t.Errorf( "nothing set up, yet reachable" ) }
+	if fixture.handlers.canReceive( fixture.store , fixture.owner.ID , prefs ) { t.Errorf( "nothing set up, yet reachable" ) }
 	endpoint , p256dh , auth := "https://fcm.googleapis.com/fcm/send/abc" , "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4" , "BTBZMqHH6r4Tts7J_aSIgg"
 	if _ , err := models.SavePushSubscription( fixture.store , fixture.owner.ID , endpoint , p256dh , auth , "" ); err != nil { t.Fatal( err ) }
-	if fixture.handlers.canReceive( fixture.owner.ID , prefs ) == false { t.Errorf( "a browser did not count" ) }
+	if fixture.handlers.canReceive( fixture.store , fixture.owner.ID , prefs ) == false { t.Errorf( "a browser did not count" ) }
 }
 
 // What an agent does over MCP reaches a board's subscribers like anything
@@ -67,7 +68,7 @@ func TestActivityPublishedOverMCP( t *testing.T ) {
 	if err != nil { t.Fatal( err ) }
 	cfg := *fixture.cfg
 	cfg.PushoverAppToken , cfg.PushoverAPIURL , cfg.DueCheckInterval = "azGDORePK8gMaC0QOYAMyEEuzJnyUi" , pushover.URL , time.Hour
-	service := notify.New( fixture.store , &cfg , lang )
+	service := notify.New( scoped.New( fixture.handlers.Instances ) , &cfg , lang )
 	service.Start()
 	t.Cleanup( service.Stop )
 	fixture.handlers.Notify = service

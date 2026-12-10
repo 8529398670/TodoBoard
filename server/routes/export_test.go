@@ -29,8 +29,8 @@ func newExportFixture( t *testing.T ) ( fixture *exportFixture ) {
 	base := newMCPFixture( t )
 	fixture = &exportFixture{
 		mcpFixture: base ,
-		handlers:   New( base.store , config.NewStaticHolder( base.cfg ) , nil , lang , nil , "test" ) ,
-		principal:  &access.Principal{ UserID: base.member.ID , Name: "Member" } ,
+		handlers:   New( base.handlers.Instances , config.NewStaticHolder( base.cfg ) , nil , lang , nil , "test" ) ,
+		principal:  &access.Principal{ UserID: base.member.ID , Name: "Member" , Store: base.store } ,
 	}
 	return
 }

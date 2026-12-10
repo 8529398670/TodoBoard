@@ -43,13 +43,13 @@ type labelColorsRequest struct {
 // )
 func ( handlers *Handlers ) saveLabelColors( c fiber.Ctx , in *labelColorsRequest ) ( reply *fiber.Map , err error ) {
 	user := security.UserFrom( c )
-	prefs , get_err := models.GetUserPrefs( handlers.Store , user.ID )
+	prefs , get_err := models.GetUserPrefs( handlers.store( c ) , user.ID )
 	if get_err != nil {
 		err = get_err
 		return
 	}
 	prefs.LabelColors = in.Colors
-	if save_err := models.SaveUserPrefs( handlers.Store , user.ID , prefs ); save_err != nil {
+	if save_err := models.SaveUserPrefs( handlers.store( c ) , user.ID , prefs ); save_err != nil {
 		err = refuse( fiber.StatusBadRequest , "invalid_label_colors" )
 		return
 	}
@@ -77,7 +77,7 @@ func ( handlers *Handlers ) saveLabelColors( c fiber.Ctx , in *labelColorsReques
 func ( handlers *Handlers ) saveDisplay( c fiber.Ctx , in *displayRequest ) ( reply *fiber.Map , err error ) {
 	body := in
 	user := security.UserFrom( c )
-	prefs , get_err := models.GetUserPrefs( handlers.Store , user.ID )
+	prefs , get_err := models.GetUserPrefs( handlers.store( c ) , user.ID )
 	if get_err != nil {
 		err = get_err
 		return
@@ -99,7 +99,7 @@ func ( handlers *Handlers ) saveDisplay( c fiber.Ctx , in *displayRequest ) ( re
 		prefs.Theme = body.Theme
 	}
 	if body.ClearTheme { prefs.Theme = nil }
-	if save_err := models.SaveUserPrefs( handlers.Store , user.ID , prefs ); save_err != nil {
+	if save_err := models.SaveUserPrefs( handlers.store( c ) , user.ID , prefs ); save_err != nil {
 		err = refuse( fiber.StatusBadRequest , "invalid_timezone" )
 		return
 	}

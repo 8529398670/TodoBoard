@@ -11,6 +11,12 @@
 // from Google is recognised and not applied again. Deleting an event in
 // Google unlinks it; the card keeps its dates, and gets an event again only
 // once it changes. Events without our private properties are never touched.
+//
+// Each instance is a world of its own (spec 14-instances.md): a person, their
+// Google account and their boards live in one instance's database. Nothing
+// here holds a database. A touched board, a connection under way and the
+// periodic job each carry or are given the instance's scope, and borrow its
+// database by scope when they run (server/scoped).
 package gcal
 
 import (
@@ -25,6 +31,7 @@ import (
 
 	db "todoboard/server/db"
 	models "todoboard/server/models"
+	scoped "todoboard/server/scoped"
 )
 
 // Actor is the name a card change made from Google is recorded under.
@@ -51,13 +58,20 @@ type cachedToken struct {
 }
 
 type pending struct {
+	scope    string
 	user_id  uint64
 	verifier string
 	expires  time.Time
 }
 
+// touch is a board whose events should catch up, in its instance.
+type touch struct {
+	scope    string
+	board_id uint64
+}
+
 type Service struct {
-	Store    *db.Store
+	Stores   scoped.Stores
 	Settings func() Settings
 	HTTP     *http.Client
 
@@ -72,18 +86,29 @@ type Service struct {
 	// syncing: one sync at a time, so the worker and the job never both
 	// make the same card's event.
 	syncing sync.Mutex
-	touched chan uint64
+	touched chan touch
 	stop    chan struct{}
 	done    chan struct{}
 }
 
-func New( store *db.Store , settings func() Settings ) ( service *Service ) {
+func New( stores scoped.Stores , settings func() Settings ) ( service *Service ) {
 	service = &Service{
-		Store: store , Settings: settings , HTTP: &http.Client{ Timeout: 20 * time.Second } ,
+		Stores: stores , Settings: settings , HTTP: &http.Client{ Timeout: 20 * time.Second } ,
 		AuthURL: defaultAuthURL , TokenURL: defaultTokenURL , RevokeURL: defaultRevokeURL , APIBase: defaultAPIBase ,
 		tokens: map[string]cachedToken{} , states: map[string]pending{} ,
-		touched: make( chan uint64 , 256 ) ,
+		touched: make( chan touch , 256 ) ,
 	}
+	return
+}
+
+// inScope is the service working in one instance's database.
+type inScope struct {
+	*Service
+	Store *db.Store
+}
+
+func ( service *Service ) in( store *db.Store ) ( scope inScope ) {
+	scope = inScope{ Service: service , Store: store }
 	return
 }
 
@@ -104,14 +129,14 @@ func ( service *Service ) RedirectURL() ( result string ) {
 
 // Begin starts connecting this person's account: the state to hold in their
 // browser and the Google address to send them to.
-func ( service *Service ) Begin( user_id uint64 ) ( state string , address string ) {
+func ( service *Service ) Begin( store *db.Store , user_id uint64 ) ( state string , address string ) {
 	state , verifier := randomText( 32 ) , randomText( 48 )
 	service.mu.Lock()
 	now := time.Now()
 	for key , item := range service.states {
 		if now.After( item.expires ) { delete( service.states , key ) }
 	}
-	service.states[ state ] = pending{ user_id: user_id , verifier: verifier , expires: now.Add( stateLife ) }
+	service.states[ state ] = pending{ scope: store.Scope() , user_id: user_id , verifier: verifier , expires: now.Add( stateLife ) }
 	service.mu.Unlock()
 	query := url.Values{
 		"client_id": { service.Settings().ClientID },
@@ -141,7 +166,8 @@ func ( service *Service ) Forget( state string ) {
 
 // Finish takes Google's answer: the state from Begin (spent here, whatever
 // happens) and the code. It saves the connection for the person who began
-// it, and answers who that was.
+// it, in the instance they began it in, and answers who that was. Their
+// synced boards then catch up.
 func ( service *Service ) Finish( ctx context.Context , state string , code string ) ( user_id uint64 , err error ) {
 	service.mu.Lock()
 	item , ok := service.states[ state ]
@@ -166,17 +192,34 @@ func ( service *Service ) Finish( ctx context.Context , state string , code stri
 	service.mu.Unlock()
 	email , err := service.primaryEmail( ctx , reply.RefreshToken )
 	if err != nil { return }
+	store , release , err := service.Stores.Open( item.scope )
+	if err != nil { return }
+	defer release()
+	in := service.in( store )
+	err = in.save( user_id , reply.RefreshToken , email )
+	if err == nil { in.TouchUser( user_id ) }
+	return
+}
+
+// save keeps a finished connection for the person who began it.
+func ( service inScope ) save( user_id uint64 , refresh_token string , email string ) ( err error ) {
 	// Connecting again (another Google account, or the same) starts afresh:
 	// the old account's events are not this one's to edit.
 	if old , _ := models.GetGoogleAccount( service.Store , user_id ); old != nil { _ = models.DeleteGoogleAccount( service.Store , user_id ) }
 	err = models.SaveGoogleAccount( service.Store , user_id , &models.GoogleAccount{
-		RefreshToken: reply.RefreshToken , Email: email , CalendarID: "primary" , ConnectedAt: time.Now().UTC() ,
+		RefreshToken: refresh_token , Email: email , CalendarID: "primary" , ConnectedAt: time.Now().UTC() ,
 	} )
 	return
 }
 
-// Calendars is the calendars this person can put events on.
-func ( service *Service ) Calendars( ctx context.Context , user_id uint64 ) ( list []Calendar , err error ) {
+// Calendars is the calendars this person, in store's instance, can put
+// events on.
+func ( service *Service ) Calendars( ctx context.Context , store *db.Store , user_id uint64 ) ( list []Calendar , err error ) {
+	list , err = service.in( store ).Calendars( ctx , user_id )
+	return
+}
+
+func ( service inScope ) Calendars( ctx context.Context , user_id uint64 ) ( list []Calendar , err error ) {
 	account , err := models.GetGoogleAccount( service.Store , user_id )
 	if err != nil || account == nil { return }
 	list , err = service.calendars( ctx , account.RefreshToken )
@@ -185,7 +228,12 @@ func ( service *Service ) Calendars( ctx context.Context , user_id uint64 ) ( li
 
 // SetCalendar moves this person's events to another calendar: the next sync
 // takes each one off the old calendar and puts it on the new.
-func ( service *Service ) SetCalendar( user_id uint64 , calendar_id string ) ( err error ) {
+func ( service *Service ) SetCalendar( store *db.Store , user_id uint64 , calendar_id string ) ( err error ) {
+	err = service.in( store ).SetCalendar( user_id , calendar_id )
+	return
+}
+
+func ( service inScope ) SetCalendar( user_id uint64 , calendar_id string ) ( err error ) {
 	err = models.UpdateGoogleAccount( service.Store , user_id , func( account *models.GoogleAccount ) {
 		if account.CalendarID == calendar_id { return }
 		account.CalendarID , account.SyncToken = calendar_id , ""
@@ -196,7 +244,12 @@ func ( service *Service ) SetCalendar( user_id uint64 , calendar_id string ) ( e
 
 // Disconnect forgets this person's Google account. remove_events takes the
 // events this server made off their calendar first.
-func ( service *Service ) Disconnect( ctx context.Context , user_id uint64 , remove_events bool ) ( err error ) {
+func ( service *Service ) Disconnect( ctx context.Context , store *db.Store , user_id uint64 , remove_events bool ) ( err error ) {
+	err = service.in( store ).Disconnect( ctx , user_id , remove_events )
+	return
+}
+
+func ( service inScope ) Disconnect( ctx context.Context , user_id uint64 , remove_events bool ) ( err error ) {
 	service.syncing.Lock()
 	defer service.syncing.Unlock()
 	account , err := models.GetGoogleAccount( service.Store , user_id )
@@ -215,7 +268,12 @@ func ( service *Service ) Disconnect( ctx context.Context , user_id uint64 , rem
 
 // SetBoardSync turns syncing one board on or off for this person. Off takes
 // the board's events off their calendar.
-func ( service *Service ) SetBoardSync( ctx context.Context , user_id uint64 , board_id uint64 , on bool ) ( err error ) {
+func ( service *Service ) SetBoardSync( ctx context.Context , store *db.Store , user_id uint64 , board_id uint64 , on bool ) ( err error ) {
+	err = service.in( store ).SetBoardSync( ctx , user_id , board_id , on )
+	return
+}
+
+func ( service inScope ) SetBoardSync( ctx context.Context , user_id uint64 , board_id uint64 , on bool ) ( err error ) {
 	if err = models.SetBoardGoogleSync( service.Store , user_id , board_id , on ); err != nil { return }
 	if on {
 		service.Touch( board_id )
@@ -229,7 +287,7 @@ func ( service *Service ) SetBoardSync( ctx context.Context , user_id uint64 , b
 	return
 }
 
-func ( service *Service ) removeBoardEvents( ctx context.Context , user_id uint64 , account *models.GoogleAccount , board_id uint64 ) {
+func ( service inScope ) removeBoardEvents( ctx context.Context , user_id uint64 , account *models.GoogleAccount , board_id uint64 ) {
 	links , err := models.GoogleLinks( service.Store , user_id , board_id )
 	if err != nil { return }
 	for card_id , link := range links {
@@ -239,17 +297,27 @@ func ( service *Service ) removeBoardEvents( ctx context.Context , user_id uint6
 }
 
 // Touch says a board's cards changed: its synced events catch up shortly.
-// Never blocks; a full queue is caught by the next job run.
-func ( service *Service ) Touch( board_id uint64 ) {
-	if service == nil || service.touched == nil || service.Enabled() == false { return }
+// Never blocks; a full queue is caught by the next job run. store is the
+// request's own database: only its scope goes with the touch.
+func ( service *Service ) Touch( store *db.Store , board_id uint64 ) {
+	if service == nil { return }
+	service.in( store ).Touch( board_id )
+}
+
+func ( service inScope ) Touch( board_id uint64 ) {
+	if service.Service == nil || service.touched == nil || service.Enabled() == false { return }
 	select {
-	case service.touched <- board_id:
+	case service.touched <- touch{ scope: service.Store.Scope() , board_id: board_id }:
 	default:
 	}
 }
 
 // TouchUser touches every board this person syncs.
-func ( service *Service ) TouchUser( user_id uint64 ) {
+func ( service *Service ) TouchUser( store *db.Store , user_id uint64 ) {
+	service.in( store ).TouchUser( user_id )
+}
+
+func ( service inScope ) TouchUser( user_id uint64 ) {
 	boards , _ := models.GoogleSyncBoards( service.Store , user_id )
 	for _ , board_id := range boards { service.Touch( board_id ) }
 }
@@ -274,7 +342,7 @@ func ( service *Service ) work() {
 		case <-service.stop:
 			return
 		case first := <-service.touched:
-			boards := map[uint64]bool{ first: true }
+			boards := map[touch]bool{ first: true }
 			wait := time.After( 2 * time.Second )
 		gather:
 			for {
@@ -287,13 +355,27 @@ func ( service *Service ) work() {
 					return
 				}
 			}
-			for board_id := range boards { service.SyncBoard( context.Background() , board_id ) }
+			for item := range boards { service.syncTouched( item ) }
 		}
 	}
 }
 
-// SyncBoard brings the board's events in step for everyone who syncs it.
-func ( service *Service ) SyncBoard( ctx context.Context , board_id uint64 ) {
+// syncTouched syncs a touched board in its own instance's database, borrowed
+// for the sync. An instance gone or offline by now is left to the next job.
+func ( service *Service ) syncTouched( item touch ) {
+	store , release , err := service.Stores.Open( item.scope )
+	if err != nil { return }
+	defer release()
+	service.in( store ).SyncBoard( context.Background() , item.board_id )
+}
+
+// SyncBoard brings the board's events in step for everyone who syncs it, in
+// store's instance.
+func ( service *Service ) SyncBoard( ctx context.Context , store *db.Store , board_id uint64 ) {
+	service.in( store ).SyncBoard( ctx , board_id )
+}
+
+func ( service inScope ) SyncBoard( ctx context.Context , board_id uint64 ) {
 	board , err := models.GetBoard( service.Store , board_id )
 	if err != nil { return }
 	people := []uint64{ board.OwnerID }
@@ -310,9 +392,18 @@ func ( service *Service ) SyncBoard( ctx context.Context , board_id uint64 ) {
 	}
 }
 
-// Run is the job: every connected calendar read for changes, then every
-// synced board brought in step.
-func ( service *Service ) Run() ( note string , err error ) {
+// RunIn is the job for one instance (jobs.PerScope runs it once for each):
+// every connected calendar there read for changes, then every synced board
+// brought in step.
+func ( service *Service ) RunIn( store *db.Store ) ( run func() ( string , error ) ) {
+	run = func() ( note string , err error ) {
+		note , err = service.in( store ).Run()
+		return
+	}
+	return
+}
+
+func ( service inScope ) Run() ( note string , err error ) {
 	if service.Enabled() == false {
 		note = "google calendar is not configured"
 		return
@@ -345,7 +436,7 @@ func ( service *Service ) Run() ( note string , err error ) {
 }
 
 // note records how this person's last sync went, for their settings screen.
-func ( service *Service ) note( user_id uint64 , err error ) {
+func ( service inScope ) note( user_id uint64 , err error ) {
 	now := time.Now().UTC()
 	_ = models.UpdateGoogleAccount( service.Store , user_id , func( account *models.GoogleAccount ) {
 		account.LastSync = &now
@@ -367,7 +458,7 @@ func member( board *models.Board , user_id uint64 ) ( result bool ) {
 }
 
 // pushBoard makes the person's calendar match the board's cards.
-func ( service *Service ) pushBoard( ctx context.Context , user_id uint64 , account *models.GoogleAccount , board *models.Board ) ( err error ) {
+func ( service inScope ) pushBoard( ctx context.Context , user_id uint64 , account *models.GoogleAccount , board *models.Board ) ( err error ) {
 	links , err := models.GoogleLinks( service.Store , user_id , board.ID )
 	if err != nil { return }
 	cards := []*models.Card{}
@@ -422,7 +513,7 @@ func ( service *Service ) pushBoard( ctx context.Context , user_id uint64 , acco
 
 // pull applies what changed in the person's calendar since last time to the
 // cards its events stand for. applied is how many cards it changed.
-func ( service *Service ) pull( ctx context.Context , user_id uint64 , account *models.GoogleAccount ) ( applied int , err error ) {
+func ( service inScope ) pull( ctx context.Context , user_id uint64 , account *models.GoogleAccount ) ( applied int , err error ) {
 	events , next , err := service.changedEvents( ctx , account.RefreshToken , account.CalendarID , account.SyncToken )
 	if errors.Is( err , ErrSyncExpired ) {
 		events , next , err = service.changedEvents( ctx , account.RefreshToken , account.CalendarID , "" )

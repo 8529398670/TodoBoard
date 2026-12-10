@@ -8,6 +8,7 @@ import (
 
 	access "todoboard/server/access"
 	mcp "todoboard/server/mcp"
+	db "todoboard/server/db"
 	models "todoboard/server/models"
 )
 
@@ -21,7 +22,7 @@ func ( handlers *Handlers ) rankedCardPayload( principal *access.Principal , boa
 	payload = cardPayload( card , access.Card( principal , board , card ) , access.Board( principal , board ) )
 	payload[ "rank_place" ] = 0
 	if card.Rank == 0 { return }
-	if cards , err := models.ListCards( handlers.Store , board.ID ); err == nil {
+	if cards , err := models.ListCards( principal.Store , board.ID ); err == nil {
 		payload[ "rank_place" ] = models.RankPlaces( board , cards )[ card.ID ]
 	}
 	return
@@ -46,16 +47,16 @@ func ( handlers *Handlers ) getCard( c fiber.Ctx , in *cardPath ) ( reply *fiber
 }
 
 // withRankPlace adds rank_place to a card reply, as get_card has it.
-func ( handlers *Handlers ) withRankPlace( payload fiber.Map ) ( result fiber.Map ) {
+func ( handlers *Handlers ) withRankPlace( store *db.Store , payload fiber.Map ) ( result fiber.Map ) {
 	result = payload
 	result[ "rank_place" ] = 0
 	rank , _ := payload[ "rank" ].( float64 )
 	if rank == 0 { return }
 	board_id , _ := payload[ "board_id" ].( uint64 )
 	card_id , _ := payload[ "id" ].( uint64 )
-	board , get_err := models.GetBoard( handlers.Store , board_id )
+	board , get_err := models.GetBoard( store , board_id )
 	if get_err != nil { return }
-	if cards , err := models.ListCards( handlers.Store , board_id ); err == nil {
+	if cards , err := models.ListCards( store , board_id ); err == nil {
 		result[ "rank_place" ] = models.RankPlaces( board , cards )[ card_id ]
 	}
 	return
@@ -74,6 +75,6 @@ func ( handlers *Handlers ) mcpCreateCard( call *mcp.Call , in *createCardReques
 		}
 	}
 	if result , err = mcp.Answer( reply , serve_err ); err != nil { return }
-	result = handlers.withRankPlace( *reply )
+	result = handlers.withRankPlace( handlers.store( call.Ctx ) , *reply )
 	return
 }

@@ -65,7 +65,7 @@ func ( handlers *Handlers ) createCard( c fiber.Ctx , in *createCardRequest ) ( 
 		}
 		card = updated
 	}
-	handlers.lookUpProductLater( board , card )
+	handlers.lookUpProductLater( principal.Store , board , card )
 	payload := cardPayload( card , access.Card( principal , board , card ) , access.Board( principal , board ) )
 	reply = &payload
 	return
@@ -92,20 +92,20 @@ func ( handlers *Handlers ) createCardRule( principal *access.Principal , board 
 		refused = writeRefusal( board , access.Edit )
 		return
 	}
-	card , create_err := models.CreateCard( handlers.Store , board.ID , list_id , title , position , principal.UserID , principal.Name )
+	card , create_err := models.CreateCard( principal.Store , board.ID , list_id , title , position , principal.UserID , principal.Name )
 	if create_err != nil {
 		refused = modelRefusal( create_err )
 		return
 	}
 	handlers.activity( principal , board.ID , "card_added" , map[string]string{ "card": card.Title , "list": board.List( list_id ).Title } )
-	handlers.googleTouch( board.ID )
+	handlers.googleTouch( principal.Store , board.ID )
 	return
 }
 
 // activity tells the board's subscribers what happened. Worded here and now
 // because the thing it names may not be there by the time anyone is told.
 func ( handlers *Handlers ) activity( principal *access.Principal , board_id uint64 , what string , values map[string]string ) {
-	handlers.Notify.Activity( board_id , principal.UserID , principal.Name , what , values )
+	handlers.Notify.Activity( principal.Store , board_id , principal.UserID , principal.Name , what , values )
 }
 
 func ( handlers *Handlers ) checklistActivity( principal *access.Principal , card *models.Card ) {
@@ -168,7 +168,7 @@ func ( handlers *Handlers ) patchCard( c fiber.Ctx , in *patchCardRequest ) ( re
 	if err != nil { return }
 	patch := in.patch()
 	updated , current , refused := handlers.patchCardRule( principal , board , card , patch )
-	if refused == nil && ( patch.Title != nil || patch.Description != nil || patch.ListID != nil ) { handlers.lookUpProductLater( board , updated ) }
+	if refused == nil && ( patch.Title != nil || patch.Description != nil || patch.ListID != nil ) { handlers.lookUpProductLater( principal.Store , board , updated ) }
 	if current != nil {
 		// Hand back the current card so the client can show what changed
 		// without a second request.
@@ -179,7 +179,7 @@ func ( handlers *Handlers ) patchCard( c fiber.Ctx , in *patchCardRequest ) ( re
 		err = refused
 		return
 	}
-	payload := handlers.withRankPlace( cardPayload( updated , access.Card( principal , board , updated ) , access.Board( principal , board ) ) )
+	payload := handlers.withRankPlace( principal.Store , cardPayload( updated , access.Card( principal , board , updated ) , access.Board( principal , board ) ) )
 	reply = &payload
 	return
 }
@@ -213,16 +213,16 @@ func ( handlers *Handlers ) patchCardRule( principal *access.Principal , board *
 		refused = writeRefusal( board , access.Edit )
 		return
 	}
-	updated , change , patch_err := models.PatchCard( handlers.Store , board.ID , card.ID , patch , principal.Name )
+	updated , change , patch_err := models.PatchCard( principal.Store , board.ID , card.ID , patch , principal.Name )
 	if patch_err != nil {
 		refused = modelRefusal( patch_err )
 		if patch_err == models.ErrStale {
-			current , _ = models.GetCard( handlers.Store , board.ID , card.ID )
+			current , _ = models.GetCard( principal.Store , board.ID , card.ID )
 		}
 		return
 	}
-	handlers.Notify.CardChanged( board.ID , card.ID , change , principal.UserID , principal.Name )
-	handlers.googleTouch( board.ID )
+	handlers.Notify.CardChanged( principal.Store , board.ID , card.ID , change , principal.UserID , principal.Name )
+	handlers.googleTouch( principal.Store , board.ID )
 	return
 }
 
@@ -243,12 +243,12 @@ func ( handlers *Handlers ) deleteCard( c fiber.Ctx , in *cardPath ) ( reply *ok
 		err = writeRefusal( board , access.Edit )
 		return
 	}
-	if delete_err := models.TrashCard( handlers.Store , board.ID , card.ID , principal.Name ); delete_err != nil {
+	if delete_err := models.TrashCard( handlers.store( c ) , board.ID , card.ID , principal.Name ); delete_err != nil {
 		err = modelErr( delete_err )
 		return
 	}
 	handlers.activity( principal , board.ID , "card_trashed" , map[string]string{ "card": card.Title } )
-	handlers.googleTouch( board.ID )
+	handlers.googleTouch( principal.Store , board.ID )
 	reply = &okReply{ Ok: true }
 	return
 }
@@ -296,7 +296,7 @@ func ( handlers *Handlers ) archiveListCards( c fiber.Ctx , in *archiveCardsRequ
 		err = writeRefusal( board , access.Edit )
 		return
 	}
-	ids , archive_err := models.ArchiveListCards( handlers.Store , board.ID , in.ListID , in.CardIDs , principal.Name )
+	ids , archive_err := models.ArchiveListCards( handlers.store( c ) , board.ID , in.ListID , in.CardIDs , principal.Name )
 	if archive_err != nil {
 		err = modelErr( archive_err )
 		return
@@ -353,7 +353,7 @@ func ( handlers *Handlers ) sharedAddChecklistItem( c fiber.Ctx , in *checklistA
 // addChecklistItemRule and updateChecklistItemRule change a card that has
 // already passed loadCard at Edit.
 func ( handlers *Handlers ) addChecklistItemRule( principal *access.Principal , card *models.Card , text string ) ( updated *models.Card , refused *refusal ) {
-	updated , mutate_err := models.MutateCard( handlers.Store , card.BoardID , card.ID , principal.Name , func( _ *models.Board , target *models.Card ) ( inner error ) {
+	updated , mutate_err := models.MutateCard( principal.Store , card.BoardID , card.ID , principal.Name , func( _ *models.Board , target *models.Card ) ( inner error ) {
 		_ , inner = models.AddChecklistItem( target , text )
 		return
 	} )
@@ -366,7 +366,7 @@ func ( handlers *Handlers ) addChecklistItemRule( principal *access.Principal , 
 }
 
 func ( handlers *Handlers ) updateChecklistItemRule( principal *access.Principal , card *models.Card , item_id uint64 , update *models.ChecklistUpdate ) ( updated *models.Card , refused *refusal ) {
-	updated , mutate_err := models.MutateCard( handlers.Store , card.BoardID , card.ID , principal.Name , func( _ *models.Board , target *models.Card ) error {
+	updated , mutate_err := models.MutateCard( principal.Store , card.BoardID , card.ID , principal.Name , func( _ *models.Board , target *models.Card ) error {
 		return update.Apply( target , item_id )
 	} )
 	if mutate_err != nil {
@@ -429,7 +429,7 @@ func ( handlers *Handlers ) deleteChecklistItem( c fiber.Ctx , in *itemPath ) ( 
 		err = refuse( fiber.StatusNotFound , "item_not_found" )
 		return
 	}
-	updated , mutate_err := models.MutateCard( handlers.Store , board.ID , card.ID , principal.Name , func( _ *models.Board , target *models.Card ) error {
+	updated , mutate_err := models.MutateCard( handlers.store( c ) , board.ID , card.ID , principal.Name , func( _ *models.Board , target *models.Card ) error {
 		return models.DeleteChecklistItem( target , in.ItemID )
 	} )
 	if mutate_err != nil {
@@ -490,7 +490,7 @@ type trashReply struct {
 func ( handlers *Handlers ) listTrash( c fiber.Ctx , in *boardPath ) ( reply *trashReply , err error ) {
 	principal , board , err := handlers.requireBoardAt( c , in.BoardID , access.Edit )
 	if err != nil { return }
-	cards , list_err := models.ListTrash( handlers.Store , board.ID )
+	cards , list_err := models.ListTrash( handlers.store( c ) , board.ID )
 	if list_err != nil {
 		err = modelErr( list_err )
 		return
@@ -533,7 +533,7 @@ func ( handlers *Handlers ) restoreCard( c fiber.Ctx , in *cardPath ) ( reply *f
 		err = refuse( fiber.StatusNotFound , "card_not_found" )
 		return
 	}
-	card , restore_err := models.RestoreCard( handlers.Store , board.ID , in.CardID , principal.Name )
+	card , restore_err := models.RestoreCard( handlers.store( c ) , board.ID , in.CardID , principal.Name )
 	if restore_err != nil {
 		err = modelErr( restore_err )
 		return
@@ -569,7 +569,7 @@ func ( handlers *Handlers ) purgeCard( c fiber.Ctx , in *cardPath ) ( reply *okR
 		err = refuse( fiber.StatusNotFound , "card_not_found" )
 		return
 	}
-	if purge_err := models.PurgeCard( handlers.Store , board.ID , in.CardID ); purge_err != nil {
+	if purge_err := models.PurgeCard( handlers.store( c ) , board.ID , in.CardID ); purge_err != nil {
 		err = modelErr( purge_err )
 		return
 	}
@@ -603,7 +603,7 @@ type emptyTrashReply struct {
 func ( handlers *Handlers ) emptyTrash( c fiber.Ctx , in *boardPath ) ( reply *emptyTrashReply , err error ) {
 	_ , board , err := handlers.requireBoardAt( c , in.BoardID , access.Edit )
 	if err != nil { return }
-	removed , empty_err := models.EmptyTrash( handlers.Store , board.ID )
+	removed , empty_err := models.EmptyTrash( handlers.store( c ) , board.ID )
 	if empty_err != nil {
 		err = modelErr( empty_err )
 		return

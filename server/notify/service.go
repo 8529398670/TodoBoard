@@ -11,6 +11,12 @@
 //
 // The words in a notification come from language.yaml's push: section, like
 // every other string a person reads.
+//
+// Each instance is a world of its own (spec 14-instances.md). Every event
+// carries the scope of the request that published it, and is worked out in
+// that instance's database alone, borrowed again by scope when the worker
+// gets to it (server/scoped). Nothing here holds a database between events,
+// and changes waiting to be sent together are kept per scope.
 package notify
 
 import (
@@ -26,6 +32,7 @@ import (
 	db "todoboard/server/db"
 	language "todoboard/server/language"
 	models "todoboard/server/models"
+	scoped "todoboard/server/scoped"
 )
 
 // How long a push service may hold a notice for a device that is offline.
@@ -46,6 +53,8 @@ const (
 )
 
 type event struct {
+	// scope is the instance the event happened in.
+	scope     string
 	kind      eventKind
 	boardID   uint64
 	cardID    uint64
@@ -62,6 +71,7 @@ type event struct {
 // pendingChange collects the edits to one card that one person will hear
 // about together once the debounce window closes.
 type pendingChange struct {
+	scope   string
 	boardID uint64
 	cardID  uint64
 	userID  uint64
@@ -71,11 +81,15 @@ type pendingChange struct {
 }
 
 type Service struct {
-	store    *db.Store
+	stores   scoped.Stores
 	cfg      *config.Config
 	lang     *language.Language
 	client   *Pushover
-	vapid    *models.VAPIDKeys
+	// webPush is notify.web_push. Each instance has its own VAPID keys, made
+	// the first time it needs them and kept here by scope.
+	webPush    bool
+	vapidMutex sync.Mutex
+	vapid      map[string]*models.VAPIDKeys
 	lanes    []*lane
 	events   chan event
 	mutex    sync.Mutex
@@ -86,9 +100,10 @@ type Service struct {
 	stop     chan struct{}
 }
 
-func New( store *db.Store , cfg *config.Config , lang *language.Language ) ( service *Service ) {
+func New( stores scoped.Stores , cfg *config.Config , lang *language.Language ) ( service *Service ) {
 	service = &Service{
-		store:   store,
+		stores:  stores,
+		vapid:   map[string]*models.VAPIDKeys{},
 		cfg:     cfg,
 		lang:    lang,
 		events:  make( chan event , 512 ),
@@ -102,20 +117,46 @@ func New( store *db.Store , cfg *config.Config , lang *language.Language ) ( ser
 		service.lanes = append( service.lanes , newLane( &pushoverChannel{ client: service.client } ) )
 	}
 	if cfg.WebPush {
-		keys , err := models.EnsureVAPIDKeys( store )
-		if err != nil {
-			log.Printf( "[notify] web push is off, no keys: %v" , err )
-			return
-		}
-		service.vapid = keys
-		service.lanes = append( service.lanes , newLane( newWebPushChannel( store , cfg , keys ) ) )
+		service.webPush = true
+		service.lanes = append( service.lanes , newLane( newWebPushChannel( stores , cfg , service.vapidFor ) ) )
 	}
 	return
 }
 
-// WebPushKey is what a browser subscribes against, or "" with web push off.
-func ( service *Service ) WebPushKey() ( result string ) {
-	if service != nil && service.vapid != nil { result = service.vapid.Public }
+// vapidFor is the instance's VAPID keys, made the first time they are asked
+// for. A browser subscribes against its instance's public key, so a
+// subscription from one instance never verifies under another's.
+func ( service *Service ) vapidFor( store *db.Store ) ( keys *models.VAPIDKeys , err error ) {
+	service.vapidMutex.Lock()
+	defer service.vapidMutex.Unlock()
+	if keys = service.vapid[ store.Scope() ]; keys != nil { return }
+	if keys , err = models.EnsureVAPIDKeys( store ); err != nil { return }
+	service.vapid[ store.Scope() ] = keys
+	return
+}
+
+// WebPushKey is what a browser in store's instance subscribes against, or ""
+// with web push off.
+func ( service *Service ) WebPushKey( store *db.Store ) ( result string ) {
+	if service == nil || service.webPush == false { return }
+	keys , err := service.vapidFor( store )
+	if err != nil {
+		log.Printf( "[notify] no web push keys in %q: %v" , store.Scope() , err )
+		return
+	}
+	result = keys.Public
+	return
+}
+
+// inScope is the service working in one instance's database, borrowed for
+// as long as one event, flush or due check takes.
+type inScope struct {
+	*Service
+	store *db.Store
+}
+
+func ( service *Service ) in( store *db.Store ) ( scope inScope ) {
+	scope = inScope{ Service: service , store: store }
 	return
 }
 
@@ -128,8 +169,8 @@ func ( service *Service ) PushoverOn() ( result bool ) {
 
 // Reachable reports whether anything sent to this person would arrive
 // somewhere, leaving aside whether they have paused it.
-func ( service *Service ) Reachable( user_id uint64 , prefs *models.UserPrefs ) ( result bool ) {
-	result = service != nil && service.reachable( user_id , prefs )
+func ( service *Service ) Reachable( store *db.Store , user_id uint64 , prefs *models.UserPrefs ) ( result bool ) {
+	result = service != nil && service.in( store ).reachable( user_id , prefs )
 	return
 }
 
@@ -168,23 +209,25 @@ func ( service *Service ) publish( item event ) {
 
 // CardChanged reports whatever a card patch did: assignments go to the new
 // assignees, everything else to people following the card.
-func ( service *Service ) CardChanged( board_id uint64 , card_id uint64 , change models.CardChange , actor_id uint64 , actor_name string ) {
+// store is the request's own database: only its scope goes with the event.
+func ( service *Service ) CardChanged( store *db.Store , board_id uint64 , card_id uint64 , change models.CardChange , actor_id uint64 , actor_name string ) {
 	if change.Noted() == false { return }
+	scope := store.Scope()
 	if len( change.NewAssignees ) > 0 {
-		service.publish( event{ kind: eventAssigned , boardID: board_id , cardID: card_id , actorID: actor_id , actorName: actor_name , change: change } )
+		service.publish( event{ scope: scope , kind: eventAssigned , boardID: board_id , cardID: card_id , actorID: actor_id , actorName: actor_name , change: change } )
 	}
 	if change.Any() {
-		service.publish( event{ kind: eventChanged , boardID: board_id , cardID: card_id , actorID: actor_id , actorName: actor_name , change: change } )
+		service.publish( event{ scope: scope , kind: eventChanged , boardID: board_id , cardID: card_id , actorID: actor_id , actorName: actor_name , change: change } )
 	}
-	service.publish( event{ kind: eventActivity , boardID: board_id , actorID: actor_id , actorName: actor_name , change: change } )
+	service.publish( event{ scope: scope , kind: eventActivity , boardID: board_id , actorID: actor_id , actorName: actor_name , change: change } )
 }
 
-func ( service *Service ) BoardShared( board_id uint64 , user_id uint64 , actor_id uint64 , actor_name string ) {
-	service.publish( event{ kind: eventBoardShared , boardID: board_id , userID: user_id , actorID: actor_id , actorName: actor_name } )
+func ( service *Service ) BoardShared( store *db.Store , board_id uint64 , user_id uint64 , actor_id uint64 , actor_name string ) {
+	service.publish( event{ scope: store.Scope() , kind: eventBoardShared , boardID: board_id , userID: user_id , actorID: actor_id , actorName: actor_name } )
 }
 
-func ( service *Service ) CardShared( board_id uint64 , card_id uint64 , user_id uint64 , actor_id uint64 , actor_name string ) {
-	service.publish( event{ kind: eventCardShared , boardID: board_id , cardID: card_id , userID: user_id , actorID: actor_id , actorName: actor_name } )
+func ( service *Service ) CardShared( store *db.Store , board_id uint64 , card_id uint64 , user_id uint64 , actor_id uint64 , actor_name string ) {
+	service.publish( event{ scope: store.Scope() , kind: eventCardShared , boardID: board_id , cardID: card_id , userID: user_id , actorID: actor_id , actorName: actor_name } )
 }
 
 var ErrDisabled = errors.New( "push notifications are not configured on this server" )
@@ -194,7 +237,7 @@ var ErrNoTarget = errors.New( "nowhere to send this person's notifications" )
 // away, so someone setting this up finds out at once whether it works. It
 // succeeds if any target took it; otherwise the error is the service's own
 // verdict.
-func ( service *Service ) Test( user_id uint64 , prefs *models.UserPrefs ) ( err error ) {
+func ( service *Service ) Test( store *db.Store , user_id uint64 , prefs *models.UserPrefs ) ( err error ) {
 	if service.Enabled() == false { return ErrDisabled }
 	notice := Notice{
 		Title: service.text( "push.test_title" , nil ),
@@ -205,7 +248,7 @@ func ( service *Service ) Test( user_id uint64 , prefs *models.UserPrefs ) ( err
 	}
 	sent , tried := false , false
 	for _ , item := range service.lanes {
-		for _ , target := range item.channel.Targets( user_id , prefs ) {
+		for _ , target := range item.channel.Targets( store , user_id , prefs ) {
 			tried = true
 			ctx , cancel := context.WithTimeout( context.Background() , 15 * time.Second )
 			send_err := item.channel.Send( ctx , target , notice )
@@ -228,7 +271,7 @@ func ( service *Service ) text( key string , values map[string]string ) ( result
 }
 
 // cardPath is where a board, or a card on it, opens on this site.
-func ( service *Service ) cardPath( board_id uint64 , card_id uint64 ) ( result string ) {
+func ( service inScope ) cardPath( board_id uint64 , card_id uint64 ) ( result string ) {
 	result = fmt.Sprintf( "/b/%d" , board_id )
 	board , get_err := models.GetBoard( service.store , board_id )
 	if get_err != nil { return }
@@ -244,7 +287,7 @@ func ( service *Service ) cardPath( board_id uint64 , card_id uint64 ) ( result 
 }
 
 // linked fills in where a notice opens.
-func ( service *Service ) linked( notice Notice , board_id uint64 , card_id uint64 ) ( result Notice ) {
+func ( service inScope ) linked( notice Notice , board_id uint64 , card_id uint64 ) ( result Notice ) {
 	result = notice
 	result.Path = service.cardPath( board_id , card_id )
 	if service.cfg.PublicURL != "" { result.URL = service.cfg.PublicURL + result.Path }
@@ -294,7 +337,16 @@ func recipients( board *models.Board , card *models.Card ) ( user_ids []uint64 )
 	return
 }
 
+// handle works an event out in the database of the instance it happened in.
+// An instance that is gone or offline by now drops it.
 func ( service *Service ) handle( item event ) {
+	store , release , err := service.stores.Open( item.scope )
+	if err != nil { return }
+	defer release()
+	service.in( store ).handle( item )
+}
+
+func ( service inScope ) handle( item event ) {
 	// First, and on its own: the card behind this one may be gone.
 	if item.kind == eventActivity {
 		service.handleActivity( item )
@@ -370,7 +422,7 @@ func ( service *Service ) changeLines( board *models.Board , change models.CardC
 	return
 }
 
-func ( service *Service ) prefsFor( user_id uint64 ) ( prefs *models.UserPrefs ) {
+func ( service inScope ) prefsFor( user_id uint64 ) ( prefs *models.UserPrefs ) {
 	user , err := models.GetUser( service.store , user_id )
 	if err != nil || user.Disabled() { return }
 	loaded , err := models.GetUserPrefs( service.store , user_id )
@@ -379,18 +431,18 @@ func ( service *Service ) prefsFor( user_id uint64 ) ( prefs *models.UserPrefs )
 	return
 }
 
-func ( service *Service ) reachable( user_id uint64 , prefs *models.UserPrefs ) ( result bool ) {
+func ( service inScope ) reachable( user_id uint64 , prefs *models.UserPrefs ) ( result bool ) {
 	for _ , item := range service.lanes {
-		if len( item.channel.Targets( user_id , prefs ) ) > 0 { return true }
+		if len( item.channel.Targets( service.store , user_id , prefs ) ) > 0 { return true }
 	}
 	return
 }
 
 // enqueue hands a notice to every place this person can be reached.
-func ( service *Service ) enqueue( user_id uint64 , prefs *models.UserPrefs , notice Notice ) {
+func ( service inScope ) enqueue( user_id uint64 , prefs *models.UserPrefs , notice Notice ) {
 	if notice.URL != "" && notice.URLTitle == "" { notice.URLTitle = service.text( "push.open_card" , nil ) }
 	for _ , item := range service.lanes {
-		for _ , target := range item.channel.Targets( user_id , prefs ) {
+		for _ , target := range item.channel.Targets( service.store , user_id , prefs ) {
 			select {
 			case item.outbox <- delivery{ target: target , notice: notice }:
 			default:
@@ -400,18 +452,20 @@ func ( service *Service ) enqueue( user_id uint64 , prefs *models.UserPrefs , no
 	}
 }
 
-func pendingKey( card_id uint64 , user_id uint64 ) ( key string ) {
-	key = fmt.Sprintf( "%d/%d" , card_id , user_id )
+// pendingKey is per instance: card and account ids repeat across instances.
+func pendingKey( scope string , card_id uint64 , user_id uint64 ) ( key string ) {
+	key = fmt.Sprintf( "%s/%d/%d" , scope , card_id , user_id )
 	return
 }
 
-func ( service *Service ) queueChange( board_id uint64 , card_id uint64 , user_id uint64 , actor string , lines []string ) {
+func ( service inScope ) queueChange( board_id uint64 , card_id uint64 , user_id uint64 , actor string , lines []string ) {
 	service.mutex.Lock()
 	defer service.mutex.Unlock()
-	key := pendingKey( card_id , user_id )
+	scope := service.store.Scope()
+	key := pendingKey( scope , card_id , user_id )
 	entry := service.pending[ key ]
 	if entry == nil {
-		entry = &pendingChange{ boardID: board_id , cardID: card_id , userID: user_id , since: service.now() }
+		entry = &pendingChange{ scope: scope , boardID: board_id , cardID: card_id , userID: user_id , since: service.now() }
 		service.pending[ key ] = entry
 	}
 	if containsString( entry.actors , actor ) == false { entry.actors = append( entry.actors , actor ) }
@@ -464,33 +518,60 @@ func ( service *Service ) flush( force bool ) {
 	}
 	service.mutex.Unlock()
 
-	for _ , entry := range activity { service.sendActivity( entry ) }
-	for _ , entry := range ready {
-		board , err := models.GetBoard( service.store , entry.boardID )
-		if err != nil { continue }
-		card , err := models.GetCard( service.store , entry.boardID , entry.cardID )
-		if err != nil { continue }
-		prefs := service.prefsFor( entry.userID )
-		if prefs == nil { continue }
-		lines := []string{}
-		for _ , line := range entry.lines {
-			if line == "moved" {
-				list_title := ""
-				if list := board.List( card.ListID ); list != nil { list_title = list.Title }
-				line = service.text( "push.change_moved" , map[string]string{ "list": list_title } )
-			}
-			lines = append( lines , line )
+	// Each entry is sent from its own instance's database, borrowed once
+	// per flush.
+	opened := map[string]*db.Store{}
+	releases := []func(){}
+	defer func() {
+		for _ , release := range releases { release() }
+	}()
+	open := func( scope string ) ( store *db.Store ) {
+		store , seen := opened[ scope ]
+		if seen { return }
+		store , release , err := service.stores.Open( scope )
+		if err != nil {
+			store = nil
+		} else {
+			releases = append( releases , release )
 		}
-		service.enqueue( entry.userID , prefs , service.linked( Notice{
-			Title: service.text( "push.changed_title" , map[string]string{ "card": card.Title } ),
-			Body: service.text( "push.changed_body" , map[string]string{
-				"board":   board.Title,
-				"actor":   strings.Join( entry.actors , ", " ),
-				"changes": strings.Join( lines , ", " ),
-			} ),
-			TTL: routineTTL,
-		} , board.ID , card.ID ) )
+		opened[ scope ] = store
+		return
 	}
+	for _ , entry := range activity {
+		if store := open( entry.scope ); store != nil { service.in( store ).sendActivity( entry ) }
+	}
+	for _ , entry := range ready {
+		if store := open( entry.scope ); store != nil { service.in( store ).sendChange( entry ) }
+	}
+}
+
+// sendChange sends one person the changes to one card gathered while the
+// window was open.
+func ( service inScope ) sendChange( entry *pendingChange ) {
+	board , err := models.GetBoard( service.store , entry.boardID )
+	if err != nil { return }
+	card , err := models.GetCard( service.store , entry.boardID , entry.cardID )
+	if err != nil { return }
+	prefs := service.prefsFor( entry.userID )
+	if prefs == nil { return }
+	lines := []string{}
+	for _ , line := range entry.lines {
+		if line == "moved" {
+			list_title := ""
+			if list := board.List( card.ListID ); list != nil { list_title = list.Title }
+			line = service.text( "push.change_moved" , map[string]string{ "list": list_title } )
+		}
+		lines = append( lines , line )
+	}
+	service.enqueue( entry.userID , prefs , service.linked( Notice{
+		Title: service.text( "push.changed_title" , map[string]string{ "card": card.Title } ),
+		Body: service.text( "push.changed_body" , map[string]string{
+			"board":   board.Title,
+			"actor":   strings.Join( entry.actors , ", " ),
+			"changes": strings.Join( lines , ", " ),
+		} ),
+		TTL: routineTTL,
+	} , board.ID , card.ID ) )
 }
 
 // sendLoop delivers one notice at a time, backing off on 429 and 5xx. A

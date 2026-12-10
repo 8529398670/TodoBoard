@@ -10,6 +10,7 @@ import (
 	access "todoboard/server/access"
 	apidoc "todoboard/server/apidoc"
 	gcal "todoboard/server/gcal"
+	db "todoboard/server/db"
 	models "todoboard/server/models"
 	security "todoboard/server/security"
 )
@@ -44,8 +45,8 @@ func ( handlers *Handlers ) requireGoogle() ( err error ) {
 }
 
 // googleTouch says a board's cards changed, for anyone syncing it.
-func ( handlers *Handlers ) googleTouch( board_id uint64 ) {
-	if handlers.Google != nil { handlers.Google.Touch( board_id ) }
+func ( handlers *Handlers ) googleTouch( store *db.Store , board_id uint64 ) {
+	if handlers.Google != nil { handlers.Google.Touch( store , board_id ) }
 }
 
 type googleStatusReply struct {
@@ -71,7 +72,7 @@ type googleStatusReply struct {
 func ( handlers *Handlers ) getGoogleStatus( c fiber.Ctx , in *apidoc.None ) ( reply *googleStatusReply , err error ) {
 	user := security.UserFrom( c )
 	reply = &googleStatusReply{ Available: handlers.googleOn() , Boards: []uint64{} }
-	account , get_err := models.GetGoogleAccount( handlers.Store , user.ID )
+	account , get_err := models.GetGoogleAccount( handlers.store( c ) , user.ID )
 	if get_err != nil {
 		err = internalFailure( get_err )
 		return
@@ -79,7 +80,7 @@ func ( handlers *Handlers ) getGoogleStatus( c fiber.Ctx , in *apidoc.None ) ( r
 	if account == nil { return }
 	reply.Connected , reply.Email , reply.CalendarID = true , account.Email , account.CalendarID
 	reply.Problem , reply.LastSync = account.Problem , account.LastSync
-	if boards , _ := models.GoogleSyncBoards( handlers.Store , user.ID ); boards != nil { reply.Boards = boards }
+	if boards , _ := models.GoogleSyncBoards( handlers.store( c ) , user.ID ); boards != nil { reply.Boards = boards }
 	return
 }
 
@@ -94,7 +95,7 @@ func ( handlers *Handlers ) getGoogleStatus( c fiber.Ctx , in *apidoc.None ) ( r
 func ( handlers *Handlers ) connectGoogle( c fiber.Ctx , in *apidoc.None ) ( err error ) {
 	if err = handlers.requireGoogle(); err != nil { return }
 	user := security.UserFrom( c )
-	state , address := handlers.Google.Begin( user.ID )
+	state , address := handlers.Google.Begin( handlers.store( c ) , user.ID )
 	c.Cookie( &fiber.Cookie{
 		Name: googleStateCookie , Value: state , Path: "/api/google" , MaxAge: 600 ,
 		Secure: handlers.cfg().SecureCookies , HTTPOnly: true , SameSite: "Lax" ,
@@ -133,13 +134,13 @@ func ( handlers *Handlers ) googleCallback( c fiber.Ctx , in *googleCallbackRequ
 		handlers.Google.Forget( in.State )
 	default:
 		ctx , cancel := context.WithTimeout( context.Background() , 30 * time.Second )
-		user_id , finish_err := handlers.Google.Finish( ctx , in.State , in.Code )
+		// Finish saves the connection in the instance it was begun in, and
+		// touches that person's synced boards there.
+		_ , finish_err := handlers.Google.Finish( ctx , in.State , in.Code )
 		cancel()
 		if finish_err != nil {
 			outcome = "failed"
 			if errors.Is( finish_err , gcal.ErrBadState ) == false { handlers.Logs.System( "warn" , "google calendar connection failed" , map[string]any{ "error": finish_err.Error() } ) }
-		} else {
-			handlers.Google.TouchUser( user_id )
 		}
 	}
 	err = c.Redirect().Status( fiber.StatusSeeOther ).To( "/?google=" + outcome + "#google" )
@@ -163,12 +164,12 @@ func ( handlers *Handlers ) setGoogleCalendar( c fiber.Ctx , in *googleSettingsR
 	if err = handlers.requireGoogle(); err != nil { return }
 	if err = refuseLimitedKey( c ); err != nil { return }
 	user := security.UserFrom( c )
-	account , _ := models.GetGoogleAccount( handlers.Store , user.ID )
+	account , _ := models.GetGoogleAccount( handlers.store( c ) , user.ID )
 	if account == nil {
 		err = refuse( fiber.StatusNotFound , "not_connected" )
 		return
 	}
-	if set_err := handlers.Google.SetCalendar( user.ID , in.CalendarID ); set_err != nil {
+	if set_err := handlers.Google.SetCalendar( handlers.store( c ) , user.ID , in.CalendarID ); set_err != nil {
 		err = internalFailure( set_err )
 		return
 	}
@@ -191,14 +192,14 @@ type googleCalendarsReply struct {
 func ( handlers *Handlers ) listGoogleCalendars( c fiber.Ctx , in *apidoc.None ) ( reply *googleCalendarsReply , err error ) {
 	if err = handlers.requireGoogle(); err != nil { return }
 	user := security.UserFrom( c )
-	account , _ := models.GetGoogleAccount( handlers.Store , user.ID )
+	account , _ := models.GetGoogleAccount( handlers.store( c ) , user.ID )
 	if account == nil {
 		err = refuse( fiber.StatusNotFound , "not_connected" )
 		return
 	}
 	ctx , cancel := context.WithTimeout( context.Background() , 20 * time.Second )
 	defer cancel()
-	list , list_err := handlers.Google.Calendars( ctx , user.ID )
+	list , list_err := handlers.Google.Calendars( ctx , handlers.store( c ) , user.ID )
 	if list_err != nil {
 		err = refuse( fiber.StatusConflict , "google_unreachable" )
 		return
@@ -229,7 +230,7 @@ func ( handlers *Handlers ) disconnectGoogle( c fiber.Ctx , in *googleDisconnect
 	}
 	ctx , cancel := context.WithTimeout( context.Background() , 2 * time.Minute )
 	defer cancel()
-	if disconnect_err := handlers.Google.Disconnect( ctx , user.ID , in.RemoveEvents ); disconnect_err != nil {
+	if disconnect_err := handlers.Google.Disconnect( ctx , handlers.store( c ) , user.ID , in.RemoveEvents ); disconnect_err != nil {
 		err = internalFailure( disconnect_err )
 		return
 	}
@@ -260,14 +261,14 @@ func ( handlers *Handlers ) setBoardGoogleSync( c fiber.Ctx , in *boardGoogleReq
 	principal , board , err := handlers.requireBoardAt( c , in.BoardID , access.View )
 	if err != nil { return }
 	if in.Sync {
-		if account , _ := models.GetGoogleAccount( handlers.Store , principal.UserID ); account == nil {
+		if account , _ := models.GetGoogleAccount( handlers.store( c ) , principal.UserID ); account == nil {
 			err = refuse( fiber.StatusNotFound , "not_connected" )
 			return
 		}
 	}
 	ctx , cancel := context.WithTimeout( context.Background() , 2 * time.Minute )
 	defer cancel()
-	if set_err := handlers.Google.SetBoardSync( ctx , principal.UserID , board.ID , in.Sync ); set_err != nil {
+	if set_err := handlers.Google.SetBoardSync( ctx , principal.Store , principal.UserID , board.ID , in.Sync ); set_err != nil {
 		err = modelErr( set_err )
 		return
 	}

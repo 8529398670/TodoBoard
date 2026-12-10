@@ -21,6 +21,7 @@
 package access
 
 import (
+	db "todoboard/server/db"
 	models "todoboard/server/models"
 )
 
@@ -57,6 +58,10 @@ type Principal struct {
 	// Name is what an edit is attributed to: the account's display name, or
 	// what a guest typed, marked as a guest by the caller.
 	Name string
+	// Store is the one database the request this principal came from is
+	// bound to: its own instance's (security.StoreFrom). Everything done for
+	// the principal reads and writes it, never another.
+	Store *db.Store
 }
 
 func ( principal *Principal ) IsGuest() ( result bool ) {

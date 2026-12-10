@@ -210,7 +210,7 @@ func ( handlers *Handlers ) myBoards( principal *access.Principal ) ( payload fi
 	if err != nil { return }
 	folders := []*models.Folder{}
 	if principal.Key.Limited() == false {
-		folders , err = models.ListFolders( handlers.Store , principal.UserID )
+		folders , err = models.ListFolders( principal.Store , principal.UserID )
 		if err != nil { return }
 	}
 	payload = fiber.Map{ "boards": boards , "folders": folders , "shared_cards": cards }
@@ -220,7 +220,7 @@ func ( handlers *Handlers ) myBoards( principal *access.Principal ) ( payload fi
 // boardsFor is models.ListBoardsForUser cut down to what the principal's key
 // may reach. Anything listing boards for a member goes through here.
 func ( handlers *Handlers ) boardsFor( principal *access.Principal ) ( boards []*models.BoardSummary , cards []*models.SharedCardSummary , err error ) {
-	all_boards , all_cards , err := models.ListBoardsForUser( handlers.Store , principal.UserID )
+	all_boards , all_cards , err := models.ListBoardsForUser( principal.Store , principal.UserID )
 	if err != nil { return }
 	boards = []*models.BoardSummary{}
 	cards = []*models.SharedCardSummary{}
@@ -244,7 +244,7 @@ func ( handlers *Handlers ) boardsFor( principal *access.Principal ) ( boards []
 // )
 func ( handlers *Handlers ) createBoard( c fiber.Ctx , in *createBoardRequest ) ( reply *newBoardReply , err error ) {
 	if err = refuseOnlyBoardsKey( c ); err != nil { return }
-	board , create_err := models.CreateBoard( handlers.Store , principalFrom( c ).UserID , in.Title , in.Lists )
+	board , create_err := models.CreateBoard( handlers.store( c ) , principalFrom( c ).UserID , in.Title , in.Lists )
 	if create_err != nil {
 		err = modelErr( create_err )
 		return
@@ -269,7 +269,7 @@ func ( handlers *Handlers ) createBoard( c fiber.Ctx , in *createBoardRequest ) 
 func ( handlers *Handlers ) getBoard( c fiber.Ctx , in *getBoardRequest ) ( reply *fiber.Map , err error ) {
 	principal , board , err := handlers.boardAt( c , in.BoardID )
 	if err != nil { return }
-	cards , err := models.ListCards( handlers.Store , board.ID )
+	cards , err := models.ListCards( handlers.store( c ) , board.ID )
 	if err != nil { return }
 	if in.IncludeArchived != nil && *in.IncludeArchived == false {
 		open := cards[ :0 ]
@@ -308,7 +308,7 @@ func ( handlers *Handlers ) getBoardStamp( c fiber.Ctx , in *boardPath ) ( reply
 	// The board's revision moves with every other card, which is not a quick
 	// link's to know: it hears about its own card.
 	if access.QuickLink( principal ) {
-		card , get_err := models.GetCard( handlers.Store , board.ID , principal.Share.CardID )
+		card , get_err := models.GetCard( handlers.store( c ) , board.ID , principal.Share.CardID )
 		if get_err != nil {
 			err = modelErr( get_err )
 			return
@@ -423,7 +423,7 @@ func ( handlers *Handlers ) boardPayload( principal *access.Principal , board *m
 	// and nothing else about them.
 	hidden_lists := map[uint64]int{}
 	places := models.RankPlaces( board , all_cards )
-	comment_counts , _ := models.CommentCounts( handlers.Store , board.ID )
+	comment_counts , _ := models.CommentCounts( principal.Store , board.ID )
 	for _ , card := range all_cards {
 		if access.HiddenList( principal , board , card.ListID ) {
 			if card.Archived == false { hidden_lists[ card.ListID ] += 1 }
@@ -454,7 +454,7 @@ func ( handlers *Handlers ) boardPayload( principal *access.Principal , board *m
 	}
 	people := map[uint64]string{}
 	for id := range people_ids {
-		if user , get_err := models.GetUser( handlers.Store , id ); get_err == nil {
+		if user , get_err := models.GetUser( principal.Store , id ); get_err == nil {
 			people[ id ] = user.DisplayName
 		}
 	}
@@ -469,7 +469,7 @@ func ( handlers *Handlers ) boardPayload( principal *access.Principal , board *m
 	if principal.IsGuest() == false {
 		me[ "user_id" ] = principal.UserID
 		me[ "role" ] = board.RoleOf( principal.UserID )
-		if ref := models.GetBoardRef( handlers.Store , principal.UserID , board.ID ); ref != nil {
+		if ref := models.GetBoardRef( principal.Store , principal.UserID , board.ID ); ref != nil {
 			me[ "plain_icons" ] = ref.PlainIcons
 			// Always a list here: having one is how the page knows this person
 			// has a row to save theirs in.
@@ -626,7 +626,7 @@ func ( handlers *Handlers ) updateBoard( c fiber.Ctx , in *updateBoardRequest ) 
 		return
 	}
 	before := *board
-	updated , update_err := models.UpdateBoardSettings( handlers.Store , board.ID , in.settings() )
+	updated , update_err := models.UpdateBoardSettings( handlers.store( c ) , board.ID , in.settings() )
 	if errors.Is( update_err , models.ErrSlugTaken ) {
 		err = refuse( fiber.StatusConflict , "slug_taken" )
 		return
@@ -638,8 +638,8 @@ func ( handlers *Handlers ) updateBoard( c fiber.Ctx , in *updateBoardRequest ) 
 	// A board becoming a calendar files the cards in date-titled columns
 	// (06NOV2026, 2026-11-06) under those days.
 	if before.Layout != models.LayoutCalendar && updated.Layout == models.LayoutCalendar {
-		if dated , _ := models.DaysFromListTitles( handlers.Store , board.ID ); dated > 0 {
-			if again , get_err := models.GetBoard( handlers.Store , board.ID ); get_err == nil { updated = again }
+		if dated , _ := models.DaysFromListTitles( handlers.store( c ) , board.ID ); dated > 0 {
+			if again , get_err := models.GetBoard( handlers.store( c ) , board.ID ); get_err == nil { updated = again }
 		}
 	}
 	handlers.boardTextActivity( principal , &before , updated )
@@ -698,16 +698,16 @@ func ( handlers *Handlers ) duplicateBoard( c fiber.Ctx , in *duplicateBoardRequ
 // copyBoard is the backup import run straight from a snapshot; a copy that
 // fails partway is removed again.
 func ( handlers *Handlers ) copyBoard( principal *access.Principal , board *models.Board , title string ) ( copied *models.Board , refused *refusal ) {
-	cards , list_err := models.ListCards( handlers.Store , board.ID )
+	cards , list_err := models.ListCards( principal.Store , board.ID )
 	if list_err != nil {
 		refused = internalFailure( list_err )
 		return
 	}
 	visible := func( card *models.Card ) bool { return access.Card( principal , board , card ) != access.None }
-	snap := models.SnapshotBoard( board , cards , visible , access.ListOnly( principal , board ) , handlers.personNamer() )
+	snap := models.SnapshotBoard( board , cards , visible , access.ListOnly( principal , board ) , handlers.personNamer( principal.Store ) )
 	snap.Title = title
 	snap.Slug = ""
-	copied , lists , import_err := models.ImportBoardSkeleton( handlers.Store , principal.UserID , snap )
+	copied , lists , import_err := models.ImportBoardSkeleton( principal.Store , principal.UserID , snap )
 	if import_err != nil {
 		refused = modelRefusal( import_err )
 		return
@@ -715,8 +715,8 @@ func ( handlers *Handlers ) copyBoard( principal *access.Principal , board *mode
 	for index , list := range snap.Lists {
 		for start := 0 ; start < len( list.Cards ) ; start += duplicateChunk {
 			end := min( start + duplicateChunk , len( list.Cards ) )
-			if _ , cards_err := models.ImportCards( handlers.Store , copied.ID , lists[ index ] , snap.Labels , list.Cards[ start:end ] , principal.UserID , principal.Name ) ; cards_err != nil {
-				models.PurgeBoard( handlers.Store , copied.ID )
+			if _ , cards_err := models.ImportCards( principal.Store , copied.ID , lists[ index ] , snap.Labels , list.Cards[ start:end ] , principal.UserID , principal.Name ) ; cards_err != nil {
+				models.PurgeBoard( principal.Store , copied.ID )
 				copied = nil
 				refused = modelRefusal( cards_err )
 				return
@@ -742,7 +742,7 @@ func ( handlers *Handlers ) deleteBoard( c fiber.Ctx , in *boardPath ) ( reply *
 		err = refuse( fiber.StatusForbidden , "forbidden" )
 		return
 	}
-	if trash_err := models.TrashBoard( handlers.Store , board.ID , principal.UserID ); trash_err != nil {
+	if trash_err := models.TrashBoard( handlers.store( c ) , board.ID , principal.UserID ); trash_err != nil {
 		err = modelErr( trash_err )
 		return
 	}
@@ -779,9 +779,9 @@ func ( handlers *Handlers ) archiveBoard( c fiber.Ctx , in *archiveBoardRequest 
 	case in.Scope == archiveMe && principal.Key.Limited():
 		err = refuse( fiber.StatusForbidden , "forbidden" )
 	case in.Scope == archiveEveryone:
-		_ , model_err = models.SetBoardArchived( handlers.Store , board.ID , *in.Archived , principal.Name )
+		_ , model_err = models.SetBoardArchived( handlers.store( c ) , board.ID , *in.Archived , principal.Name )
 	default:
-		model_err = models.SetBoardArchivedFor( handlers.Store , principal.UserID , board.ID , *in.Archived )
+		model_err = models.SetBoardArchivedFor( handlers.store( c ) , principal.UserID , board.ID , *in.Archived )
 	}
 	if model_err != nil { err = modelErr( model_err ) }
 	if err != nil { return }
@@ -801,7 +801,7 @@ func ( handlers *Handlers ) archiveBoard( c fiber.Ctx , in *archiveBoardRequest 
 //     description="The boards you deleted, which stay until you restore them or delete them for good.",
 // )
 func ( handlers *Handlers ) listBoardTrash( c fiber.Ctx , in *apidoc.None ) ( reply *boardTrashReply , err error ) {
-	boards , err := models.ListTrashedBoards( handlers.Store , principalFrom( c ).UserID )
+	boards , err := models.ListTrashedBoards( handlers.store( c ) , principalFrom( c ).UserID )
 	if err != nil { return }
 	reply = &boardTrashReply{ Boards: boards }
 	return
@@ -814,7 +814,7 @@ func ( handlers *Handlers ) listBoardTrash( c fiber.Ctx , in *apidoc.None ) ( re
 //     description="Bring one of your deleted boards back, for everyone who was on it. Answers its id and slug.",
 // )
 func ( handlers *Handlers ) restoreBoard( c fiber.Ctx , in *trashBoardPath ) ( reply *newBoardReply , err error ) {
-	board , restore_err := models.RestoreBoard( handlers.Store , principalFrom( c ).UserID , in.BoardID )
+	board , restore_err := models.RestoreBoard( handlers.store( c ) , principalFrom( c ).UserID , in.BoardID )
 	if restore_err != nil {
 		err = modelErr( restore_err )
 		return
@@ -831,7 +831,7 @@ func ( handlers *Handlers ) restoreBoard( c fiber.Ctx , in *trashBoardPath ) ( r
 //         "This cannot be undone.",
 // )
 func ( handlers *Handlers ) purgeBoard( c fiber.Ctx , in *trashBoardPath ) ( reply *okReply , err error ) {
-	if purge_err := models.PurgeTrashedBoard( handlers.Store , principalFrom( c ).UserID , in.BoardID ); purge_err != nil {
+	if purge_err := models.PurgeTrashedBoard( handlers.store( c ) , principalFrom( c ).UserID , in.BoardID ); purge_err != nil {
 		err = modelErr( purge_err )
 		return
 	}
@@ -846,7 +846,7 @@ func ( handlers *Handlers ) purgeBoard( c fiber.Ctx , in *trashBoardPath ) ( rep
 //     description="Delete every board in your board trash for good. This cannot be undone. Answers how many went.",
 // )
 func ( handlers *Handlers ) emptyBoardTrash( c fiber.Ctx , in *apidoc.None ) ( reply *emptiedTrashReply , err error ) {
-	removed , empty_err := models.EmptyBoardTrash( handlers.Store , principalFrom( c ).UserID )
+	removed , empty_err := models.EmptyBoardTrash( handlers.store( c ) , principalFrom( c ).UserID )
 	if empty_err != nil {
 		err = modelErr( empty_err )
 		return
@@ -867,7 +867,7 @@ func ( handlers *Handlers ) emptyBoardTrash( c fiber.Ctx , in *apidoc.None ) ( r
 func ( handlers *Handlers ) setMyBoardView( c fiber.Ctx , in *myViewRequest ) ( reply *myViewReply , err error ) {
 	principal , board , err := handlers.requireBoardAt( c , in.BoardID , access.View )
 	if err != nil { return }
-	if set_err := models.SetBoardPlainIcons( handlers.Store , principal.UserID , board.ID , in.PlainIcons ); set_err != nil {
+	if set_err := models.SetBoardPlainIcons( handlers.store( c ) , principal.UserID , board.ID , in.PlainIcons ); set_err != nil {
 		err = modelErr( set_err )
 		return
 	}
@@ -887,7 +887,7 @@ func ( handlers *Handlers ) setMyBoardView( c fiber.Ctx , in *myViewRequest ) ( 
 func ( handlers *Handlers ) setMyCollapsedLists( c fiber.Ctx , in *myCollapsedRequest ) ( reply *myCollapsedReply , err error ) {
 	principal , board , err := handlers.requireBoardAt( c , in.BoardID , access.View )
 	if err != nil { return }
-	kept , set_err := models.SetBoardCollapsedLists( handlers.Store , principal.UserID , board , in.ListIDs )
+	kept , set_err := models.SetBoardCollapsedLists( handlers.store( c ) , principal.UserID , board , in.ListIDs )
 	if set_err != nil {
 		err = modelErr( set_err )
 		return
@@ -912,7 +912,7 @@ func ( handlers *Handlers ) leaveBoard( c fiber.Ctx , in *boardPath ) ( reply *o
 		err = refuse( fiber.StatusBadRequest , "owner_cannot_leave" )
 		return
 	}
-	if _ , set_err := models.SetMember( handlers.Store , board.ID , principal.UserID , "" ); set_err != nil {
+	if _ , set_err := models.SetMember( handlers.store( c ) , board.ID , principal.UserID , "" ); set_err != nil {
 		err = modelErr( set_err )
 		return
 	}
@@ -931,7 +931,7 @@ func ( handlers *Handlers ) leaveBoard( c fiber.Ctx , in *boardPath ) ( reply *o
 func ( handlers *Handlers ) createList( c fiber.Ctx , in *createListRequest ) ( reply *models.List , err error ) {
 	principal , board , err := handlers.requireBoardAt( c , in.BoardID , access.Edit )
 	if err != nil { return }
-	_ , update_err := models.MutateBoard( handlers.Store , board.ID , func( target *models.Board ) ( mutate_err error ) {
+	_ , update_err := models.MutateBoard( handlers.store( c ) , board.ID , func( target *models.Board ) ( mutate_err error ) {
 		reply , mutate_err = models.AddList( target , in.Title , in.Position )
 		return
 	} )
@@ -978,7 +978,7 @@ func ( handlers *Handlers ) updateList( c fiber.Ctx , in *updateListRequest ) ( 
 	before := models.List{}
 	if list := board.List( in.ListID ); list != nil { before = *list }
 	update := in.update()
-	updated , update_err := models.MutateBoard( handlers.Store , board.ID , func( target *models.Board ) error {
+	updated , update_err := models.MutateBoard( handlers.store( c ) , board.ID , func( target *models.Board ) error {
 		return update.Apply( target , in.ListID )
 	} )
 	if update_err != nil {
@@ -1027,7 +1027,7 @@ func ( handlers *Handlers ) deleteList( c fiber.Ctx , in *listPath ) ( reply *ok
 	}
 	title := ""
 	if list := board.List( in.ListID ); list != nil { title = list.Title }
-	if delete_err := models.DeleteList( handlers.Store , board.ID , in.ListID , principal.Name ); delete_err != nil {
+	if delete_err := models.DeleteList( handlers.store( c ) , board.ID , in.ListID , principal.Name ); delete_err != nil {
 		err = modelErr( delete_err )
 		return
 	}
@@ -1060,7 +1060,7 @@ func ( handlers *Handlers ) createLabel( c fiber.Ctx , in *createLabelRequest ) 
 	if err != nil { return }
 	name := ""
 	if in.Name != nil { name = *in.Name }
-	_ , update_err := models.MutateBoard( handlers.Store , board.ID , func( target *models.Board ) ( mutate_err error ) {
+	_ , update_err := models.MutateBoard( handlers.store( c ) , board.ID , func( target *models.Board ) ( mutate_err error ) {
 		reply , mutate_err = models.AddLabel( target , name , in.Color )
 		return
 	} )
@@ -1097,7 +1097,7 @@ func ( handlers *Handlers ) updateLabel( c fiber.Ctx , in *updateLabelRequest ) 
 		err = refuse( fiber.StatusNotFound , "label_not_found" )
 		return
 	}
-	_ , update_err := models.MutateBoard( handlers.Store , board.ID , func( target *models.Board ) error {
+	_ , update_err := models.MutateBoard( handlers.store( c ) , board.ID , func( target *models.Board ) error {
 		return models.UpdateLabel( target , in.LabelID , in.Name , in.Color )
 	} )
 	if update_err != nil {
@@ -1133,7 +1133,7 @@ func ( handlers *Handlers ) deleteLabel( c fiber.Ctx , in *labelPath ) ( reply *
 		err = refuse( fiber.StatusNotFound , "label_not_found" )
 		return
 	}
-	if delete_err := models.DeleteLabel( handlers.Store , board.ID , in.LabelID ); delete_err != nil {
+	if delete_err := models.DeleteLabel( handlers.store( c ) , board.ID , in.LabelID ); delete_err != nil {
 		err = modelErr( delete_err )
 		return
 	}
@@ -1167,12 +1167,12 @@ func ( handlers *Handlers ) sharedDeleteLabel( c fiber.Ctx , in *labelPath ) ( r
 func ( handlers *Handlers ) carryOver( c fiber.Ctx , in *carryOverRequest ) ( reply *carryOverReply , err error ) {
 	principal , board , err := handlers.requireBoardAt( c , in.BoardID , access.Edit )
 	if err != nil { return }
-	moved , carry_err := models.CarryOverCards( handlers.Store , board.ID , in.Today , principal.Name )
+	moved , carry_err := models.CarryOverCards( handlers.store( c ) , board.ID , in.Today , principal.Name )
 	if carry_err != nil {
 		err = modelErr( carry_err )
 		return
 	}
-	if moved > 0 { handlers.googleTouch( board.ID ) }
+	if moved > 0 { handlers.googleTouch( handlers.store( c ) , board.ID ) }
 	reply = &carryOverReply{ Moved: moved }
 	return
 }

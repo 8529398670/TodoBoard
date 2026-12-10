@@ -64,7 +64,7 @@ func ( handlers *Handlers ) cardTransfer( principal *access.Principal , board *m
 			refused = writeRefusal( board , access.Edit )
 			return
 		}
-		result , model_err = models.SendCard( handlers.Store , board.ID , card.ID , place , principal.Name )
+		result , model_err = models.SendCard( principal.Store , board.ID , card.ID , place , principal.Name )
 	} else {
 		if models.ValidMirrorMode( body.Mirror ) == false {
 			refused = refuse( fiber.StatusBadRequest , "invalid_input" )
@@ -74,14 +74,14 @@ func ( handlers *Handlers ) cardTransfer( principal *access.Principal , board *m
 			refused = writeRefusal( board , access.Edit )
 			return
 		}
-		result , model_err = models.CopyCard( handlers.Store , board.ID , card.ID , place , body.Mirror , principal.UserID , principal.Name )
+		result , model_err = models.CopyCard( principal.Store , board.ID , card.ID , place , body.Mirror , principal.UserID , principal.Name )
 	}
 	if model_err != nil {
 		refused = modelRefusal( model_err )
 		return
 	}
 	// The board as it now is: labels may have been made on it.
-	if fresh , get_err := models.GetBoard( handlers.Store , target.ID ); get_err == nil { target = fresh }
+	if fresh , get_err := models.GetBoard( principal.Store , target.ID ); get_err == nil { target = fresh }
 	handlers.activity( principal , target.ID , "card_added" , map[string]string{ "card": result.Title , "list": list.Title } )
 	if send {
 		handlers.activity( principal , board.ID , "card_sent" , map[string]string{ "card": result.Title , "board": target.Title } )
@@ -157,13 +157,13 @@ func ( handlers *Handlers ) listCardLinks( c fiber.Ctx , in *cardPath ) ( reply 
 }
 
 func ( handlers *Handlers ) cardLinks( principal *access.Principal , board *models.Board , card *models.Card ) ( links []*models.CardLinkView , err error ) {
-	links , err = models.ListCardLinks( handlers.Store , board.ID , card.ID )
+	links , err = models.ListCardLinks( principal.Store , board.ID , card.ID )
 	if err != nil { return }
 	for _ , link := range links {
 		other , refused := handlers.loadBoard( principal , strconv.FormatUint( link.BoardID , 10 ) )
 		visible := false
 		if refused == nil {
-			if found , get_err := models.GetCard( handlers.Store , other.ID , link.CardID ); get_err == nil {
+			if found , get_err := models.GetCard( principal.Store , other.ID , link.CardID ); get_err == nil {
 				visible = access.Card( principal , other , found ) > access.None
 			}
 		}
@@ -189,7 +189,7 @@ func ( handlers *Handlers ) unlinkCard( c fiber.Ctx , in *cardLinkPath ) ( reply
 		err = refuse( fiber.StatusNotFound , "link_not_found" )
 		return
 	}
-	if unlink_err := models.UnlinkCard( handlers.Store , board.ID , card.ID , in.LinkID ); unlink_err != nil {
+	if unlink_err := models.UnlinkCard( handlers.store( c ) , board.ID , card.ID , in.LinkID ); unlink_err != nil {
 		err = modelErr( unlink_err )
 		return
 	}

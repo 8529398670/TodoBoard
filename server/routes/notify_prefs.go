@@ -7,6 +7,7 @@ import (
 
 	access "todoboard/server/access"
 	apidoc "todoboard/server/apidoc"
+	db "todoboard/server/db"
 	models "todoboard/server/models"
 	notify "todoboard/server/notify"
 	security "todoboard/server/security"
@@ -75,23 +76,23 @@ func ( pushUnreachable ) Refused() ( status int , message string ) {
 // )
 func ( handlers *Handlers ) getNotifyPrefs( c fiber.Ctx , in *apidoc.None ) ( reply *fiber.Map , err error ) {
 	user := security.UserFrom( c )
-	prefs , get_err := models.GetUserPrefs( handlers.Store , user.ID )
+	prefs , get_err := models.GetUserPrefs( handlers.store( c ) , user.ID )
 	if get_err != nil {
 		err = internalFailure( get_err )
 		return
 	}
-	payload := handlers.prefsReply( user.ID , prefs )
+	payload := handlers.prefsReply( handlers.store( c ) , user.ID , prefs )
 	reply = &payload
 	return
 }
 
 // prefsReply is prefsPayload plus what only the server can tell about how
 // this person can be reached.
-func ( handlers *Handlers ) prefsReply( user_id uint64 , prefs *models.UserPrefs ) ( payload fiber.Map ) {
+func ( handlers *Handlers ) prefsReply( store *db.Store , user_id uint64 , prefs *models.UserPrefs ) ( payload fiber.Map ) {
 	payload = prefsPayload( prefs , handlers.Notify.Enabled() )
 	payload[ "pushover_enabled" ] = handlers.Notify.PushoverOn()
-	payload[ "web_push_enabled" ] = handlers.Notify.WebPushKey() != ""
-	payload[ "can_receive" ] = handlers.canReceive( user_id , prefs )
+	payload[ "web_push_enabled" ] = handlers.Notify.WebPushKey( store ) != ""
+	payload[ "can_receive" ] = handlers.canReceive( store , user_id , prefs )
 	return
 }
 
@@ -131,7 +132,7 @@ func prefsPayload( prefs *models.UserPrefs , enabled bool ) ( payload fiber.Map 
 func ( handlers *Handlers ) saveNotifyPrefs( c fiber.Ctx , in *prefsRequest ) ( reply *fiber.Map , err error ) {
 	if err = refuseLimitedKey( c ); err != nil { return }
 	user := security.UserFrom( c )
-	current , get_err := models.GetUserPrefs( handlers.Store , user.ID )
+	current , get_err := models.GetUserPrefs( handlers.store( c ) , user.ID )
 	if get_err != nil {
 		err = internalFailure( get_err )
 		return
@@ -153,11 +154,11 @@ func ( handlers *Handlers ) saveNotifyPrefs( c fiber.Ctx , in *prefsRequest ) ( 
 	default:
 		prefs.PushoverUserKey = in.PushoverUserKey
 	}
-	if save_err := models.SaveUserPrefs( handlers.Store , user.ID , &prefs ); save_err != nil {
+	if save_err := models.SaveUserPrefs( handlers.store( c ) , user.ID , &prefs ); save_err != nil {
 		err = refuse( fiber.StatusBadRequest , "invalid_prefs" )
 		return
 	}
-	payload := handlers.prefsReply( user.ID , &prefs )
+	payload := handlers.prefsReply( handlers.store( c ) , user.ID , &prefs )
 	reply = &payload
 	return
 }
@@ -174,12 +175,12 @@ func ( handlers *Handlers ) saveNotifyPrefs( c fiber.Ctx , in *prefsRequest ) ( 
 // )
 func ( handlers *Handlers ) sendTestNotification( c fiber.Ctx , in *apidoc.None ) ( reply *okReply , err error ) {
 	user := security.UserFrom( c )
-	prefs , get_err := models.GetUserPrefs( handlers.Store , user.ID )
+	prefs , get_err := models.GetUserPrefs( handlers.store( c ) , user.ID )
 	if get_err != nil {
 		err = internalFailure( get_err )
 		return
 	}
-	send_err := handlers.Notify.Test( user.ID , prefs )
+	send_err := handlers.Notify.Test( handlers.store( c ) , user.ID , prefs )
 	switch {
 	case send_err == nil:
 		reply = &okReply{ Ok: true }
@@ -200,9 +201,9 @@ func ( handlers *Handlers ) sendTestNotification( c fiber.Ctx , in *apidoc.None 
 // with an account who can see the board (or the card) may set their own.
 
 func ( handlers *Handlers ) subscriptionReply( principal *access.Principal , board *models.Board , card *models.Card ) ( reply *fiber.Map ) {
-	prefs , _ := models.GetUserPrefs( handlers.Store , principal.UserID )
-	events , source := models.EffectiveEvents( handlers.Store , prefs , principal.UserID , board.ID , card )
-	reply = &fiber.Map{ "events": events , "source": source , "push_enabled": handlers.Notify.Enabled() , "has_pushover_key": prefs.PushoverUserKey != "" , "can_receive": handlers.canReceive( principal.UserID , prefs ) }
+	prefs , _ := models.GetUserPrefs( principal.Store , principal.UserID )
+	events , source := models.EffectiveEvents( principal.Store , prefs , principal.UserID , board.ID , card )
+	reply = &fiber.Map{ "events": events , "source": source , "push_enabled": handlers.Notify.Enabled() , "has_pushover_key": prefs.PushoverUserKey != "" , "can_receive": handlers.canReceive( principal.Store , principal.UserID , prefs ) }
 	return
 }
 
@@ -233,7 +234,7 @@ func ( handlers *Handlers ) getBoardSubscription( c fiber.Ctx , in *boardPath ) 
 func ( handlers *Handlers ) setBoardSubscription( c fiber.Ctx , in *boardSubscriptionRequest ) ( reply *fiber.Map , err error ) {
 	principal , board , err := handlers.requireBoardAt( c , in.BoardID , access.View )
 	if err != nil { return }
-	if set_err := models.SetBoardSubscription( handlers.Store , principal.UserID , board.ID , in.Events ); set_err != nil {
+	if set_err := models.SetBoardSubscription( handlers.store( c ) , principal.UserID , board.ID , in.Events ); set_err != nil {
 		err = internalFailure( set_err )
 		return
 	}
@@ -267,7 +268,7 @@ func ( handlers *Handlers ) getCardSubscription( c fiber.Ctx , in *cardPath ) ( 
 func ( handlers *Handlers ) setCardSubscription( c fiber.Ctx , in *cardSubscriptionRequest ) ( reply *fiber.Map , err error ) {
 	principal , board , card , err := handlers.requireCardAt( c , &in.cardPath , access.View )
 	if err != nil { return }
-	if set_err := models.SetCardSubscription( handlers.Store , principal.UserID , board.ID , card.ID , in.Events ); set_err != nil {
+	if set_err := models.SetCardSubscription( handlers.store( c ) , principal.UserID , board.ID , card.ID , in.Events ); set_err != nil {
 		err = internalFailure( set_err )
 		return
 	}

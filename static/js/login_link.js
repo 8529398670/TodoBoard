@@ -7,7 +7,8 @@ const LoginLink = {
   me: null,
 
   init( me ) {
-    if ( me.auth !== "session" ) return;
+    // The owner's seat in an instance has no login link of its own.
+    if ( me.auth !== "session" || App.isSeat( me ) ) return;
     this.me = me;
     Dom.show( Dom.get( "own-login-panel" ) , true );
     LoginLinks.fill( Dom.get( "own-login-uses" ) , Dom.get( "own-login-expires" ) );

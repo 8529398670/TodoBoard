@@ -37,7 +37,7 @@ func ( handlers *Handlers ) setCardImage( c fiber.Ctx , in *cardImageRequest ) (
 		err = refuse( fiber.StatusBadRequest , "card_image_invalid" )
 		return
 	}
-	updated , set_err := models.SetCardImage( handlers.Store , board.ID , card.ID , &models.ProductImage{ ContentType: kind , Data: in.Data } )
+	updated , set_err := models.SetCardImage( handlers.store( c ) , board.ID , card.ID , &models.ProductImage{ ContentType: kind , Data: in.Data } )
 	if set_err != nil {
 		err = modelErr( set_err )
 		return
@@ -68,7 +68,7 @@ func ( handlers *Handlers ) sharedSetCardImage( c fiber.Ctx , in *cardImageReque
 func ( handlers *Handlers ) removeCardImage( c fiber.Ctx , in *cardPath ) ( reply *fiber.Map , err error ) {
 	principal , board , card , err := handlers.requireCardAt( c , in , access.Edit )
 	if err != nil { return }
-	updated , set_err := models.SetCardImage( handlers.Store , board.ID , card.ID , nil )
+	updated , set_err := models.SetCardImage( handlers.store( c ) , board.ID , card.ID , nil )
 	if set_err != nil {
 		err = modelErr( set_err )
 		return
@@ -99,7 +99,7 @@ func ( handlers *Handlers ) sharedRemoveCardImage( c fiber.Ctx , in *cardPath ) 
 func ( handlers *Handlers ) cardImage( c fiber.Ctx , in *cardPath ) ( err error ) {
 	_ , board , card , err := handlers.requireCardAt( c , in , access.View )
 	if err != nil { return }
-	image , get_err := models.GetCardImage( handlers.Store , board.ID , card.ID )
+	image , get_err := models.GetCardImage( handlers.store( c ) , board.ID , card.ID )
 	if get_err != nil || image == nil || product.ImageType( image.Data ) == "" {
 		err = refuse( fiber.StatusNotFound , "card_image_not_found" )
 		return

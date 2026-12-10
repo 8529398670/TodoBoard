@@ -91,9 +91,19 @@ func ( service *Service ) scheduleLoop() {
 	}
 }
 
+// checkDue checks every active instance in turn: one failing does not stop
+// the others' reminders.
+func ( service *Service ) checkDue() {
+	failures := service.stores.Each( func( store *db.Store ) error {
+		service.in( store ).checkDue()
+		return nil
+	} )
+	for scope , err := range failures { log.Printf( "[notify] due check in %q failed: %v" , scope , err ) }
+}
+
 // checkDue walks every card with a due date. A full scan is fine at the size
 // a bolt-backed team board reaches; it reads, it does not hold the writer.
-func ( service *Service ) checkDue() {
+func ( service inScope ) checkDue() {
 	now := service.now()
 	cards := []*models.Card{}
 	err := service.store.ForEach( db.BucketCards , func() any { return &models.Card{} } ,
@@ -136,7 +146,7 @@ func ( service *Service ) checkDue() {
 	}
 }
 
-func ( service *Service ) sendReminder( board *models.Board , card *models.Card , user_id uint64 , prefs *models.UserPrefs , fire reminder , now time.Time ) {
+func ( service inScope ) sendReminder( board *models.Board , card *models.Card , user_id uint64 , prefs *models.UserPrefs , fire reminder , now time.Time ) {
 	key := ledgerKey( card.ID , user_id , fire.lead , fire.due )
 	if service.store.Get( db.BucketNotifySent , key , &SentRecord{} ) == nil { return }
 	// Recorded before sending: a crash between the two loses one reminder,
@@ -186,6 +196,13 @@ func ( service *Service ) plural( count int , one string , many string ) ( resul
 }
 
 func ( service *Service ) purgeLedger() {
+	service.stores.Each( func( store *db.Store ) error {
+		service.in( store ).purgeLedger()
+		return nil
+	} )
+}
+
+func ( service inScope ) purgeLedger() {
 	cutoff := service.now().Add( -ledgerKeep )
 	removed , err := service.store.DeleteWhere( db.BucketNotifySent , func() any { return &SentRecord{} } ,
 		func( key []byte , item any ) bool { return item.( *SentRecord ).At.Before( cutoff ) } )

@@ -40,6 +40,7 @@ import (
 	config "todoboard/server/config"
 	control "todoboard/server/control"
 	db "todoboard/server/db"
+	instances "todoboard/server/instances"
 	livereload "todoboard/server/livereload"
 	errorpage "todoboard/server/errorpage"
 	healthcheck "todoboard/server/healthcheck"
@@ -52,6 +53,7 @@ import (
 	models "todoboard/server/models"
 	notify "todoboard/server/notify"
 	routes "todoboard/server/routes"
+	scoped "todoboard/server/scoped"
 	security "todoboard/server/security"
 	static "todoboard/server/static"
 	stream "todoboard/server/stream"
@@ -211,9 +213,15 @@ func run() ( err error ) {
 	bundle , err := assets.Resolve( cfg.StaticDir , cfg.LanguageFile , embedded , embeddedLanguage )
 	if err != nil { return }
 
-	store , err := db.Open( cfg )
+	// control.db and every instance's database (spec INST-1, INST-3). A
+	// server from before instances is moved into one here, before serving
+	// (INST-40).
+	// Board URL slugs and quick-share links are hashed with secret.key itself,
+	// in every instance, so they survive the move into one (see db.LookupKey).
+	db.SetLookupSecret( cfg.SecretKey )
+	manager , err := instances.Open( cfg )
 	if err != nil { return }
-	defer store.Close()
+	defer manager.Close()
 
 	lang , err := language.Parse( bundle.LanguageYAML )
 	if err != nil { return }
@@ -224,9 +232,10 @@ func run() ( err error ) {
 	if err != nil { return }
 	static_server.NotFound = error_pages.NotFound( static_server.NotFound )
 
-	if err = bootstrap.EnsureFirstAdmin( store , cfg , "Admin" ); err != nil { return }
-	if err = models.EnsureBoardSlugs( store ); err != nil { return }
-	if err = models.EnsureCardIdentity( store ); err != nil { return }
+	if err = bootstrap.EnsureFirstAdmin( manager , cfg , "Owner" ); err != nil { return }
+	// Every instance's boards get their URL slugs and card numbers before
+	// anyone reads them (a no-op once they have them).
+	if err = ensureBoards( manager ); err != nil { return }
 
 	// The running configuration. config.yaml can change while the server
 	// runs -- from the owner's Settings screen, or by hand -- and everything
@@ -240,15 +249,16 @@ func run() ( err error ) {
 	// admin command would need the server stopped first. It is started after
 	// the database opens, which means the socket existing is itself proof
 	// that a live process holds the lock.
-	control_server , err := control.Listen( store , settings )
+	control_server , err := control.Listen( manager , settings )
 	if err != nil { return }
 	defer control_server.Close()
 
 	// The activity log writes from its own goroutine; Close, deferred here,
 	// runs after the server has stopped, so the last requests make it to disk.
 	logger := logs.New( cfg.Logs , cfg.SecretKey , cfg.EncryptAtRest )
-	log_stream := stream.NewHub( logStreamLimit )
-	logger.OnFlushed( func() { log_stream.Publish( "changed" , "1" ) } )
+	logger.Scoped( manager.LogScopes() )
+	log_stream := stream.NewHubs( logStreamLimit )
+	logger.OnFlushed( func( scope string ) { log_stream.Publish( scope , "changed" , "1" ) } )
 	logger.Start()
 	defer logger.Close()
 	logger.System( logs.LevelInfo , "server started" , map[string]any{ "version": version } )
@@ -269,18 +279,22 @@ func run() ( err error ) {
 	stop_watching := settings.Watch( 2 * time.Second )
 	defer close( stop_watching )
 
-	guard := security.New( store , settings )
+	guard := security.New( manager , settings )
+
+	// The app's own background work reaches each instance's database through
+	// this, never through one held handle (spec INST-7, INST-9).
+	stores := scoped.New( manager )
 
 	// Push notifications: off (and every publish a no-op) when
 	// pushover.app_token is empty and notify.web_push is off. They read the
 	// configuration the server started with: pushover and notify are
 	// [restart] settings, and the links they carry follow server.public_url
 	// as it was at start.
-	notifier := notify.New( store , cfg , lang )
+	notifier := notify.New( stores , cfg , lang )
 	notifier.Start()
 	defer notifier.Stop()
 
-	handlers := routes.New( store , settings , guard , lang , static_server , version )
+	handlers := routes.New( manager , settings , guard , lang , static_server , version )
 	handlers.Notify = notifier
 	handlers.Skill , handlers.SkillCommit = skill , skillCommit
 	// Tell open pages about a change to the frontend (server.live_reload).
@@ -290,22 +304,24 @@ func run() ( err error ) {
 		defer handlers.LiveReload.Close()
 	}
 	handlers.Logs = logger
-	registry := jobs.New( store , logger )
-	jobs.Housekeeping( registry , store , logger , settings )
+	registry := jobs.New( manager.Control() , logger )
+	jobs.Housekeeping( registry , manager , logger , settings )
 	handlers.Jobs = registry
 	// Google Calendar sync: idle until google.client_id and client_secret
 	// (and server.public_url) are set, which can happen while it runs.
-	calendar := gcal.New( store , handlers.GoogleSettings )
+	calendar := gcal.New( stores , handlers.GoogleSettings )
 	calendar.Start()
 	defer calendar.Stop()
 	handlers.Google = calendar
-	registry.Register( "google_calendar" , gcal.JobInterval , calendar.Run )
+	// Once per instance, like the template's housekeeping: one instance's
+	// calendars failing does not stop the others'.
+	registry.Register( "google_calendar" , gcal.JobInterval , jobs.PerScope( manager , func( store *db.Store ) jobs.Func { return calendar.RunIn( store ) } ) )
 	handlers.ErrorPages = error_pages
 	handlers.OpenAPI = embeddedOpenAPI
 	handlers.MCPManifest = embeddedMCPManifest
 	handlers.APIDoc = embeddedAPIDoc
 	handlers.MCPDoc = embeddedMCPDoc
-	handlers.LogStream = log_stream
+	handlers.LogStreams = log_stream
 
 	app := fiber.New( fiber.Config{
 		AppName: cfg.ProjectName,
@@ -410,6 +426,21 @@ func run() ( err error ) {
 func proxyHeader( cfg *config.Config ) ( result string ) {
 	if cfg.TrustProxy {
 		result = cfg.ProxyHeader
+	}
+	return
+}
+
+// ensureBoards gives every active instance's boards their URL slugs and card
+// numbers. It stops the start at the first instance that fails, naming it.
+func ensureBoards( manager *instances.Manager ) ( err error ) {
+	failures := manager.Each( func( _ instances.Instance , store *db.Store ) ( each_err error ) {
+		if each_err = models.EnsureBoardSlugs( store ); each_err != nil { return }
+		each_err = models.EnsureCardIdentity( store )
+		return
+	} )
+	for iid , each_err := range failures {
+		err = fmt.Errorf( "instance %s: %w" , iid , each_err )
+		return
 	}
 	return
 }

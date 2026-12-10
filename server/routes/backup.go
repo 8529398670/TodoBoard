@@ -10,6 +10,7 @@ import (
 
 	access "todoboard/server/access"
 	apidoc "todoboard/server/apidoc"
+	db "todoboard/server/db"
 	models "todoboard/server/models"
 )
 
@@ -76,11 +77,11 @@ func ( handlers *Handlers ) exportBackup( c fiber.Ctx , in *apidoc.None ) ( err 
 		return
 	}
 	backup := &models.Backup{ Format: models.BackupFormat , Version: models.SnapshotVersion , ExportedAt: time.Now().UTC() , Boards: []*models.BoardSnapshot{} }
-	person := handlers.personNamer()
+	person := handlers.personNamer( handlers.store( c ) )
 	for _ , summary := range summaries {
-		board , get_err := models.GetBoard( handlers.Store , summary.ID )
+		board , get_err := models.GetBoard( handlers.store( c ) , summary.ID )
 		if get_err != nil { continue }
-		cards , cards_err := models.ListCards( handlers.Store , board.ID )
+		cards , cards_err := models.ListCards( handlers.store( c ) , board.ID )
 		if cards_err != nil {
 			err = cards_err
 			return
@@ -113,7 +114,7 @@ func ( handlers *Handlers ) importBoard( c fiber.Ctx , in *apidoc.None ) ( reply
 		return
 	}
 	principal := principalFrom( c )
-	board , lists , import_err := models.ImportBoardSkeleton( handlers.Store , principal.UserID , body.Board )
+	board , lists , import_err := models.ImportBoardSkeleton( handlers.store( c ) , principal.UserID , body.Board )
 	if import_err != nil {
 		err = modelErr( import_err )
 		return
@@ -133,14 +134,14 @@ func ( handlers *Handlers ) importBoard( c fiber.Ctx , in *apidoc.None ) ( reply
 func ( handlers *Handlers ) exportColumn( c fiber.Ctx , in *listPath ) ( err error ) {
 	principal , board , list , err := handlers.columnAt( c , in , access.View )
 	if err != nil { return }
-	cards , list_err := models.ListCards( handlers.Store , board.ID )
+	cards , list_err := models.ListCards( handlers.store( c ) , board.ID )
 	if list_err != nil {
 		err = list_err
 		return
 	}
 	visible := func( card *models.Card ) bool { return access.Card( principal , board , card ) != access.None }
 	c.Set( fiber.HeaderCacheControl , "no-store" )
-	err = c.JSON( models.SnapshotColumn( board , list , cards , visible , handlers.personNamer() ) )
+	err = c.JSON( models.SnapshotColumn( board , list , cards , visible , handlers.personNamer( handlers.store( c ) ) ) )
 	return
 }
 
@@ -186,7 +187,7 @@ func ( handlers *Handlers ) importColumnFor( c fiber.Ctx , in *listPath , guest 
 	if err = handlers.readImportBody( c , &body , func() string { return body.CSRFToken } , guest ); err != nil { return }
 	principal , board , list , err := handlers.columnAt( c , in , access.Edit )
 	if err != nil { return }
-	count , import_err := models.ImportCards( handlers.Store , board.ID , list.ID , body.Labels , body.Cards , principal.UserID , principal.Name )
+	count , import_err := models.ImportCards( handlers.store( c ) , board.ID , list.ID , body.Labels , body.Cards , principal.UserID , principal.Name )
 	if import_err != nil {
 		err = modelErr( import_err )
 		return
@@ -214,12 +215,12 @@ func ( handlers *Handlers ) columnAt( c fiber.Ctx , in *listPath , level access.
 }
 
 // personNamer names user IDs for a file, looking each one up once.
-func ( handlers *Handlers ) personNamer() ( person func( id uint64 ) string ) {
+func ( handlers *Handlers ) personNamer( store *db.Store ) ( person func( id uint64 ) string ) {
 	people := map[uint64]string{}
 	person = func( id uint64 ) string {
 		if name , known := people[ id ]; known { return name }
 		name := "?"
-		if user , get_err := models.GetUser( handlers.Store , id ); get_err == nil { name = user.DisplayName }
+		if user , get_err := models.GetUser( store , id ); get_err == nil { name = user.DisplayName }
 		people[ id ] = name
 		return name
 	}

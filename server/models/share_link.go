@@ -122,7 +122,7 @@ func IssueShareLink( store *db.Store , board_id uint64 , card_id uint64 , list_i
 		link = nil
 		return
 	}
-	credential = link_id + "." + secret
+	credential = joinCredential( store , link_id , secret )
 	return
 }
 
@@ -168,14 +168,14 @@ func QuickShareLink( store *db.Store , board_id uint64 , card_id uint64 , create
 		link = nil
 		return
 	}
-	credential = link.ID + "." + quickSecret( store , link.ID )
+	credential = joinCredential( store , link.ID , quickSecret( store , link.ID ) )
 	return
 }
 
 // LoadShareLink returns nil for anything that is not a live link -- wrong
 // shape, unknown, wrong secret, expired, or revoked -- without saying which.
 func LoadShareLink( store *db.Store , credential string ) ( link *ShareLink ) {
-	link_id , secret , ok := splitCredential( strings.TrimSpace( credential ) )
+	link_id , secret , ok := splitCredential( store , strings.TrimSpace( credential ) )
 	if ok == false { return }
 	found := &ShareLink{}
 	if store.Get( db.BucketShareLinks , []byte( link_id ) , found ) != nil { return }

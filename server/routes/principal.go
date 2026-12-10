@@ -41,7 +41,7 @@ func principalFrom( c fiber.Ctx ) ( principal *access.Principal ) {
 	principal , _ = c.Locals( keyPrincipal ).( *access.Principal )
 	if principal != nil { return }
 	if actor := security.ActorFrom( c ); actor != nil && actor.User != nil {
-		principal = &access.Principal{ UserID: actor.User.ID , Key: actor.APIKey , Name: actor.User.DisplayName }
+		principal = &access.Principal{ UserID: actor.User.ID , Key: actor.APIKey , Name: actor.User.DisplayName , Store: security.StoreFrom( c ) }
 	}
 	return
 }
@@ -169,7 +169,7 @@ func ( handlers *Handlers ) MemberPrincipal( c fiber.Ctx ) ( err error ) {
 			return
 		}
 	}
-	c.Locals( keyPrincipal , &access.Principal{ UserID: actor.User.ID , Key: actor.APIKey , Name: actor.User.DisplayName } )
+	c.Locals( keyPrincipal , &access.Principal{ UserID: actor.User.ID , Key: actor.APIKey , Name: actor.User.DisplayName , Store: handlers.store( c ) } )
 	err = c.Next()
 	return
 }
@@ -177,14 +177,20 @@ func ( handlers *Handlers ) MemberPrincipal( c fiber.Ctx ) ( err error ) {
 // SharePrincipal resolves the share link in X-Share-Token. A bad, expired,
 // or revoked link always answers 404 share_link_invalid.
 func ( handlers *Handlers ) SharePrincipal( c fiber.Ctx ) ( err error ) {
-	link := models.LoadShareLink( handlers.Store , c.Get( ShareTokenHeader ) )
+	// A guest has no session: the link alone names the instance it belongs
+	// to, and the request is bound to that one before anything is read (spec
+	// INST-7). A scope that does not resolve answers like a bad link.
+	token := c.Get( ShareTokenHeader )
+	store , bind_err := handlers.Guard.Bind( c , token )
+	var link *models.ShareLink
+	if bind_err == nil { link = models.LoadShareLink( store , token ) }
 	if link == nil {
 		err = notFound( c , "share_link_invalid" )
 		return
 	}
 	// Asked here so that one answer covers every route below, and a paused
 	// quick link looks the same as a link that never was.
-	board , get_err := models.GetBoard( handlers.Store , link.BoardID )
+	board , get_err := models.GetBoard( store , link.BoardID )
 	if get_err != nil || access.LinkUsable( link , board ) == false {
 		err = notFound( c , "share_link_invalid" )
 		return
@@ -192,7 +198,7 @@ func ( handlers *Handlers ) SharePrincipal( c fiber.Ctx ) ( err error ) {
 	name := strings.TrimSpace( c.Get( GuestNameHeader ) )
 	if utf8.RuneCountInString( name ) > 40 || utf8.ValidString( name ) == false { name = "" }
 	// Stored with a marker; the UI and push text word it ("Sam (guest)").
-	c.Locals( keyPrincipal , &access.Principal{ Share: link , Name: "guest:" + name } )
+	c.Locals( keyPrincipal , &access.Principal{ Share: link , Name: "guest:" + name , Store: store } )
 	err = c.Next()
 	return
 }
@@ -227,13 +233,13 @@ func ( handlers *Handlers ) boardFor( c fiber.Ctx ) ( principal *access.Principa
 func ( handlers *Handlers ) loadBoard( principal *access.Principal , ref string ) ( board *models.Board , refused *refusal ) {
 	board_id , parse_err := strconv.ParseUint( ref , 10 , 64 )
 	if parse_err != nil || board_id == 0 {
-		board_id = models.BoardIDForSlug( handlers.Store , ref )
+		board_id = models.BoardIDForSlug( principal.Store , ref )
 	}
 	if board_id == 0 || principal == nil {
 		refused = refuse( fiber.StatusNotFound , "board_not_found" )
 		return
 	}
-	loaded , get_err := models.GetBoard( handlers.Store , board_id )
+	loaded , get_err := models.GetBoard( principal.Store , board_id )
 	if get_err != nil {
 		refused = refuse( fiber.StatusNotFound , "board_not_found" )
 		return
@@ -255,7 +261,7 @@ func ( handlers *Handlers ) canSeeAnyCard( principal *access.Principal , board *
 		return
 	}
 	found := false
-	handlers.Store.ForEachPrefix( db.BucketUserCards , db.Key( principal.UserID , board.ID ) ,
+	principal.Store.ForEachPrefix( db.BucketUserCards , db.Key( principal.UserID , board.ID ) ,
 		func() any { return &models.CardRef{} } ,
 		func( key []byte , item any ) bool {
 			found = true
@@ -318,7 +324,7 @@ func ( handlers *Handlers ) loadCard( principal *access.Principal , board *model
 		refused = refuse( fiber.StatusNotFound , "card_not_found" )
 		return
 	}
-	loaded , get_err := models.GetCard( handlers.Store , board.ID , card_id )
+	loaded , get_err := models.GetCard( principal.Store , board.ID , card_id )
 	level := access.Card( principal , board , loaded )
 	if get_err != nil || level == access.None {
 		refused = refuse( fiber.StatusNotFound , "card_not_found" )

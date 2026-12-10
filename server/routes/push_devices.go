@@ -6,6 +6,7 @@ import (
 	fiber "github.com/gofiber/fiber/v3"
 
 	apidoc "todoboard/server/apidoc"
+	db "todoboard/server/db"
 	models "todoboard/server/models"
 	notify "todoboard/server/notify"
 	security "todoboard/server/security"
@@ -50,14 +51,14 @@ func devicePayload( subscription *models.PushSubscription ) ( payload fiber.Map 
 // )
 func ( handlers *Handlers ) listPushDevices( c fiber.Ctx , in *apidoc.None ) ( reply *pushDevicesReply , err error ) {
 	user := security.UserFrom( c )
-	subscriptions , list_err := models.ListPushSubscriptions( handlers.Store , user.ID )
+	subscriptions , list_err := models.ListPushSubscriptions( handlers.store( c ) , user.ID )
 	if list_err != nil {
 		err = internalFailure( list_err )
 		return
 	}
 	devices := []fiber.Map{}
 	for _ , subscription := range subscriptions { devices = append( devices , devicePayload( subscription ) ) }
-	reply = &pushDevicesReply{ PublicKey: handlers.Notify.WebPushKey() , Devices: devices }
+	reply = &pushDevicesReply{ PublicKey: handlers.Notify.WebPushKey( handlers.store( c ) ) , Devices: devices }
 	return
 }
 
@@ -71,7 +72,7 @@ func ( handlers *Handlers ) listPushDevices( c fiber.Ctx , in *apidoc.None ) ( r
 //         "service the server sends to; push_too_many_devices: remove one first.",
 // )
 func ( handlers *Handlers ) savePushDevice( c fiber.Ctx , in *pushDeviceRequest ) ( reply *fiber.Map , err error ) {
-	if handlers.Notify.WebPushKey() == "" {
+	if handlers.Notify.WebPushKey( handlers.store( c ) ) == "" {
 		err = refuse( fiber.StatusBadRequest , "push_disabled" )
 		return
 	}
@@ -80,7 +81,7 @@ func ( handlers *Handlers ) savePushDevice( c fiber.Ctx , in *pushDeviceRequest 
 		return
 	}
 	user := security.UserFrom( c )
-	subscription , save_err := models.SavePushSubscription( handlers.Store , user.ID , in.Endpoint , in.P256dh , in.Auth , in.Label )
+	subscription , save_err := models.SavePushSubscription( handlers.store( c ) , user.ID , in.Endpoint , in.P256dh , in.Auth , in.Label )
 	if errors.Is( save_err , models.ErrTooManyDevices ) {
 		err = refuse( fiber.StatusBadRequest , "push_too_many_devices" )
 		return
@@ -102,7 +103,7 @@ func ( handlers *Handlers ) savePushDevice( c fiber.Ctx , in *pushDeviceRequest 
 // )
 func ( handlers *Handlers ) deletePushDevice( c fiber.Ctx , in *pushDevicePath ) ( reply *okReply , err error ) {
 	user := security.UserFrom( c )
-	if delete_err := models.DeletePushSubscription( handlers.Store , user.ID , in.DeviceID ); delete_err != nil {
+	if delete_err := models.DeletePushSubscription( handlers.store( c ) , user.ID , in.DeviceID ); delete_err != nil {
 		err = modelErr( delete_err )
 		return
 	}
@@ -111,7 +112,7 @@ func ( handlers *Handlers ) deletePushDevice( c fiber.Ctx , in *pushDevicePath )
 }
 
 // canReceive is whether anything would arrive for this person.
-func ( handlers *Handlers ) canReceive( user_id uint64 , prefs *models.UserPrefs ) ( result bool ) {
-	result = handlers.Notify.Reachable( user_id , prefs )
+func ( handlers *Handlers ) canReceive( store *db.Store , user_id uint64 , prefs *models.UserPrefs ) ( result bool ) {
+	result = handlers.Notify.Reachable( store , user_id , prefs )
 	return
 }
