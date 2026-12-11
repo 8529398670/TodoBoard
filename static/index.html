@@ -708,6 +708,14 @@
               <button id="portal-disconnect-button" type="button" class="btn btn-outline-danger" hidden><i class="bi bi-plug-fill me-1" aria-hidden="true"></i><span data-i18n="portal.disconnect_button"></span></button>
             </div>
           </section>
+          <!-- The owner inside an instance has no two-factor of its own: this
+               says where it is, on the owner's account on the Instances side. -->
+          <section class="card" id="two-factor-seat-panel" hidden>
+            <div class="card-body">
+              <h3 class="card-title" data-i18n="two_factor.heading"></h3>
+              <p class="text-body-secondary mb-0" data-i18n="two_factor.seat_note"></p>
+            </div>
+          </section>
 
           <!--
             MCP: the API keys again, set up for an agent. Pick the client, make
