@@ -82,6 +82,12 @@ const Dom = {
   // A click listener for a button in the page's HTML. A handler that answers
   // a promise keeps the button busy until it settles; one that does not is
   // simply run.
+  // Puts nodes in holder in one step, in place of what it held, so the page
+  // is never painted with the holder empty.
+  swap( holder , ...nodes ) {
+    if ( holder ) holder.replaceChildren( ...nodes.filter( Boolean ) );
+  },
+
   onPress( button , handler ) {
     if ( !button ) return;
     button.addEventListener( "click" , ( event ) => {
