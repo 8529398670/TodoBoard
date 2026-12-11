@@ -79,6 +79,18 @@ const Dom = {
     }
   },
 
+  // A click listener for a button in the page's HTML. A handler that answers
+  // a promise keeps the button busy until it settles; one that does not is
+  // simply run.
+  onPress( button , handler ) {
+    if ( !button ) return;
+    button.addEventListener( "click" , ( event ) => {
+      if ( button.getAttribute( "aria-busy" ) === "true" ) return;
+      const result = handler( event );
+      if ( result && typeof result.then === "function" ) this.busy( button , () => result );
+    } );
+  },
+
   // A form's submit handler, with its submit button busy until it finishes.
   // handler has to be async and to await what it sends, or the button comes
   // back early.
