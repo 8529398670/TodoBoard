@@ -88,12 +88,19 @@ func ( handlers *Handlers ) getGoogleStatus( c fiber.Ctx , in *apidoc.None ) ( r
 // caller's calendar. Google sends it back to googleCallback.
 //
 // @route("GET /api/google/connect", summary="Connect your Google Calendar",
-//     tag="Google Calendar", access=SESSION_ONLY, errors=(404,),
+//     tag="Google Calendar", access=SESSION_ONLY, errors=(403, 404),
 //     description="Redirects to Google, which asks you to let this server manage events on your calendars. "
+//         "403 view_only: a viewer, or someone looking through a view link, connects nothing. "
 //         "404 google_off: the server has no Google OAuth client set up.",
 // )
 func ( handlers *Handlers ) connectGoogle( c fiber.Ctx , in *apidoc.None ) ( err error ) {
 	if err = handlers.requireGoogle(); err != nil { return }
+	// A GET, so the view-only guard lets it through, but connecting starts a
+	// sync that writes events and cards: a viewer only looks.
+	if actor := security.ActorFrom( c ); actor != nil && ( actor.Role == models.RoleViewer || actor.Viewing() ) {
+		err = refuse( fiber.StatusForbidden , apidoc.CodeViewOnly )
+		return
+	}
 	user := security.UserFrom( c )
 	state , address := handlers.Google.Begin( handlers.store( c ) , user.ID )
 	c.Cookie( &fiber.Cookie{

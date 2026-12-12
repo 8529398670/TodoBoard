@@ -291,6 +291,9 @@ const BoardPage = {
       client: this.client,
       me: this.me,
       isGuest: this.client ? this.client.isGuest : false,
+      // A viewer, or someone looking through a view link: the server reports
+      // every board at view for them, and refuses the personal settings too.
+      readOnly: !!this.me && this.me.role === "viewer",
       canEdit: level === "edit" || level === "manage",
       canManage: level === "manage",
       cardOnly: data ? data.card_only : false,
@@ -476,7 +479,7 @@ const BoardPage = {
     Dom.text( Dom.get( "archived-banner-text" ) , board.archived_by
       ? I18n.fill( "board.archived_banner_by" , { name: board.archived_by , date: Dates.format( board.archived_at , false ) } )
       : T( "board.archived_banner" ) );
-    Dom.show( Dom.get( "archived-banner-button" ) , !!( ctx.data.me && ctx.data.me.role === "owner" ) );
+    Dom.show( Dom.get( "archived-banner-button" ) , !ctx.readOnly && !!( ctx.data.me && ctx.data.me.role === "owner" ) );
   },
 
   async unarchive() {
@@ -613,6 +616,8 @@ const BoardPage = {
   // A person on the board has a row for this, and it follows them around. A
   // guest has only this browser.
   syncsCollapsed() {
+    // A viewer may not save it (403 view_only): this browser remembers it.
+    if ( this.me && this.me.role === "viewer" ) return false;
     return Array.isArray( this.data.me.collapsed_lists );
   },
 

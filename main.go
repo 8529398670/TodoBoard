@@ -37,6 +37,7 @@ import (
 
 	assets "todoboard/server/assets"
 	bootstrap "todoboard/server/bootstrap"
+	changes "todoboard/server/changes"
 	config "todoboard/server/config"
 	control "todoboard/server/control"
 	db "todoboard/server/db"
@@ -66,6 +67,9 @@ import (
 const (
 	drainWait   = 10 * time.Second
 	jobStopWait = 5 * time.Second
+	// Open pages per scope with a live screen (server/changes): each holds a
+	// connection and a goroutine while it is showing.
+	changesLimit = 256
 	// A few browsers with the Logs screen open is all there should ever be.
 	logStreamLimit = 8
 )
@@ -297,6 +301,9 @@ func run() ( err error ) {
 	handlers := routes.New( manager , settings , guard , lang , static_server , version )
 	handlers.Notify = notifier
 	handlers.Skill , handlers.SkillCommit = skill , skillCommit
+	// Nudges open pages when something they show changes. See server/changes.
+	live_changes := changes.New( changesLimit )
+	handlers.Changes = live_changes
 	// Tell open pages about a change to the frontend (server.live_reload).
 	// See server/livereload.
 	if cfg.LiveReloads( version , bundle.StaticDir ) {
@@ -316,6 +323,8 @@ func run() ( err error ) {
 	// Once per instance, like the template's housekeeping: one instance's
 	// calendars failing does not stop the others'.
 	registry.Register( "google_calendar" , gcal.JobInterval , jobs.PerScope( manager , func( store *db.Store ) jobs.Func { return calendar.RunIn( store ) } ) )
+	// Jobs belong to the whole server, so every scope hears.
+	registry.OnChange = func( string ) { live_changes.TellEveryone( "jobs" ) }
 	handlers.ErrorPages = error_pages
 	handlers.OpenAPI = embeddedOpenAPI
 	handlers.MCPManifest = embeddedMCPManifest
@@ -380,6 +389,7 @@ func run() ( err error ) {
 		control_server.Close()
 		// Streams never finish by themselves, so the drain would wait out its
 		// whole timeout for any page left open.
+		live_changes.Close()
 		log_stream.Close()
 		// A page waiting on a save is answered now rather than in 25 seconds.
 		if handlers.LiveReload != nil { handlers.LiveReload.Close() }

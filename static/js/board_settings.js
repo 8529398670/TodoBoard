@@ -16,8 +16,8 @@ const BoardSettings = {
       if ( member ) body.appendChild( this.theme( ctx ) );
       if ( member ) body.appendChild( this.labelsSection( ctx ) );
       if ( member ) body.appendChild( this.archived( ctx ) );
-      if ( !ctx.isGuest && ctx.data.me.role ) body.appendChild( this.personal( ctx ) );
-      body.appendChild( this.danger( ctx ) );
+      if ( !ctx.isGuest && !ctx.readOnly && ctx.data.me.role ) body.appendChild( this.personal( ctx ) );
+      if ( !ctx.readOnly ) body.appendChild( this.danger( ctx ) );
     } );
   },
 
@@ -27,7 +27,7 @@ const BoardSettings = {
     if ( ctx.board.notes !== undefined ) tiles.push( [ "notes.notes_heading" , "notes.notes_tile_hint" , function () { BoardNotes.open( "notes" , back ); } ] );
     if ( ctx.board.purpose_enabled ) tiles.push( [ "notes.purpose_heading" , "notes.purpose_tile_hint" , function () { BoardNotes.open( "purpose" , back ); } ] );
     if ( ctx.canManage ) tiles.push( [ "board.share_button" , "board.share_hint" , function () { Sharing.open( ctx , back ); } ] );
-    if ( !ctx.isGuest ) tiles.push( [ "board.notify_button" , "board.notify_hint" , function () { Subscribe.openBoard( ctx , back ); } ] );
+    if ( !ctx.isGuest && !ctx.readOnly ) tiles.push( [ "board.notify_button" , "board.notify_hint" , function () { Subscribe.openBoard( ctx , back ); } ] );
     tiles.push( [ "board.export_button" , "board.export_hint" , function () { BoardExport.open( ctx , back ); } ] );
     const section = Dom.el( "section" , { class: "panel-section settings-tiles" } );
     tiles.forEach( function ( tile ) {

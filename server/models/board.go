@@ -1093,3 +1093,13 @@ func containsID( ids []uint64 , target uint64 ) ( result bool ) {
 	}
 	return
 }
+
+// Boards are shared between their members, so copying an account never
+// copies them: the cards, comments, pictures, trash, share links and card
+// links on a board go with the board, and a person's notification settings
+// for a board or card follow being on it. A mirror leaves them out too.
+func init() {
+	RegisterUserDataNotCopied( "boards" , "shared with the board's members, with their cards, comments and pictures: add the person to the board instead" )
+	RegisterUserDataNotCopied( "shared_cards" , "single cards shared by someone else's board: share the card with the person instead" )
+	RegisterUserDataNotCopied( "board_notifications" , "per board and per card, so they follow being on the board" )
+}

@@ -94,6 +94,10 @@ const App = {
       this.renderLoginConfirm( me );
       return;
     }
+    if ( this.viewCredential() !== "" ) {
+      this.renderViewConfirm( me );
+      return;
+    }
     if ( Join.credential() !== "" ) {
       await Join.init( me );
       return;
@@ -183,6 +187,14 @@ const App = {
     return this.decodedCredential( path.slice( prefix.length ) );
   },
 
+  // A view link is /view/<credential>: the same page, nothing spent yet.
+  viewCredential() {
+    const prefix = "/view/";
+    const path = window.location.pathname;
+    if ( path.indexOf( prefix ) !== 0 ) return "";
+    return this.decodedCredential( path.slice( prefix.length ) );
+  },
+
   // Opening a login link only shows this. The link is spent by the POST the
   // button sends, so a chat app's link preview or a mail scanner fetching the
   // URL cannot use it up, and someone already signed in is told they are
@@ -214,6 +226,40 @@ const App = {
       } catch ( error ) {
         if ( error.status === 400 ) {
           window.location.replace( "/?login=invalid" );
+          return;
+        }
+        // Anything else (rate limited, network) leaves the link unspent,
+        // so let them try again.
+        button.disabled = false;
+        this.showError( error.message );
+      }
+    } );
+  },
+
+  // Opening a view link only shows this, for the same reason as a login link.
+  // Someone already signed in is told that opening the view signs them out of
+  // their own account, since the browser then holds only the viewing session.
+  renderViewConfirm( me ) {
+    Dom.show( Dom.get( "view-confirm" ) , true );
+    if ( me.authenticated ) {
+      const warning = I18n.get( "view_confirm.switch_warning" );
+      if ( warning !== "" ) {
+        const box = Dom.get( "view-switch-warning" );
+        Dom.text( box , warning.replace( "{name}" , () => me.display_name ) );
+        Dom.show( box , true );
+      }
+    }
+
+    const button = Dom.get( "view-confirm-button" );
+    button.addEventListener( "click" , async () => {
+      button.disabled = true;
+      try {
+        await Api.openView( this.viewCredential() );
+        // replace, not assign: the link should not stay in the back button.
+        window.location.replace( "/" );
+      } catch ( error ) {
+        if ( error.status === 400 ) {
+          window.location.replace( "/signed-out/invalid" );
           return;
         }
         // Anything else (rate limited, network) leaves the link unspent,
@@ -267,6 +313,7 @@ const App = {
     Dom.get( "announcement-dismiss" ).addEventListener( "click" , () => this.onDismissAnnouncement() );
     this.labelProfile();
     this.showViewOnly( me );
+    this.showViewing( me );
     Dom.get( "display-name" ).value = me.display_name;
 
     Dom.onSubmit( Dom.get( "rename-form" ) , this.onRename.bind( this ) );
@@ -289,6 +336,8 @@ const App = {
       UserSettings.render( Dom.get( "user-settings-root" ) , me );
       Live.init( me );
     }
+    // Before the screens, which call Changes.watch from their init.
+    Changes.init();
     // Side by side: the wait is the slowest screen, not all of them added up.
     const loading = [];
     loading.push( ThemeEditor.init( me ) );
@@ -300,10 +349,12 @@ const App = {
     LoginLink.init( me );
     Password.init( me );
     TwoFactor.init( me );
-    loading.push( Sessions.init( me ) );
+    // Looking through a view link, the server refuses all three (403).
+    if ( !me.viewing ) loading.push( Sessions.init( me ) );
     if ( !inControl ) Backup.initAccount( me );
-    loading.push( Keys.init( me ) );
-    loading.push( Portal.init( me ) );
+    if ( !me.viewing ) loading.push( Keys.init( me ) );
+    if ( !me.viewing ) loading.push( Portal.init( me ) );
+    loading.push( ViewLinks.init( me ) );
 
     About.init( me );
     loading.push( Instances.init( me ) );
@@ -319,6 +370,8 @@ const App = {
       Qr.toggle( Dom.get( "login-link-qr-button" ) , Dom.get( "login-link-qr" ) , Dom.get( "login-link-value" ) );
       Dom.get( "copy-admin-key-button" ).addEventListener( "click" , function () { Dom.copy( Dom.get( "admin-key-value" ) ); } );
       Pager.search( "users-table" , "users-search" , () => this.refreshUsers() );
+      Dom.get( "user-view-links-close" ).addEventListener( "click" , () => ViewLinks.closeFor() );
+      Mirrors.init();
       Pager.sortable( "users-table" , () => this.refreshUsers() );
       loading.push( this.refreshUsers() );
       loading.push( Invites.init( me ) );
@@ -543,6 +596,16 @@ const App = {
     if ( me.auth === "session" && seesSessions ) {
       items.push( { key: "admin.sessions_button" , action: () => Sessions.showFor( user ) } );
     }
+    // View links and mirrors, as cards under the table. Only a person's
+    // account has either: an owner seat and a service account have no view
+    // links, and mirrors leave out the owner too.
+    const person = user.kind === "person";
+    if ( person && ( isSelf || manages ) ) {
+      items.push( { key: "admin.view_links_button" , action: () => ViewLinks.showFor( user ) } );
+    }
+    if ( person && !user.owner && manages ) {
+      items.push( { key: "admin.mirrors_button" , action: () => Mirrors.showFor( user ) } );
+    }
     if ( user.login_link && !user.owner && ( isSelf || manages ) ) {
       items.push( { key: "login_links.cancel_button" , action: () => this.confirmed( "login_links.cancel_confirm" , user , () => Api.cancelLoginLink( user.id ) , "login_links.cancelled_toast" ) } );
     }
@@ -623,6 +686,27 @@ const App = {
     Dom.show( Dom.get( "view-only-banner" ) , viewOnly );
     Dom.text( Dom.get( "display-name-text" ) , me.display_name );
     Dom.show( Dom.get( "display-name-text" ) , viewOnly );
+  },
+
+  // Opened through a view link: say whose account this is, and offer the way
+  // out. The generic view-only banner steps aside so only one shows, and the
+  // sign-in cards go (style.css hides [data-sign-in] under data-viewing).
+  showViewing( me ) {
+    const viewing = Boolean( me.viewing );
+    document.documentElement.toggleAttribute( "data-viewing" , viewing );
+    Dom.show( Dom.get( "viewing-banner" ) , viewing );
+    if ( !viewing ) return;
+    Dom.show( Dom.get( "view-only-banner" ) , false );
+    Dom.text( Dom.get( "viewing-text" ) , I18n.get( "app.viewing_body" ).replace( "{name}" , () => me.display_name ) );
+    const label = me.viewing.label || "";
+    Dom.text( Dom.get( "viewing-label" ) , label ? I18n.get( "app.viewing_label" ).replace( "{label}" , () => label ) : "" );
+    Dom.show( Dom.get( "viewing-label" ) , label !== "" );
+    Dom.get( "viewing-stop-button" ).addEventListener( "click" , async () => {
+      try {
+        await Api.logout();
+      } catch ( error ) { /* reloading lands on the signed-out page either way */ }
+      window.location.reload();
+    } );
   },
 
   async refreshUsers() {

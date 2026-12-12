@@ -40,6 +40,12 @@ const (
 	BucketJobs        = "jobs"
 	// BucketIPNames is what the owner calls an address. See models/ip_name.go.
 	BucketIPNames     = "ip_names"
+	// BucketViewLinks holds read-only links to one account. See models/view_link.go.
+	BucketViewLinks   = "view_links"
+	// BucketMirrors and BucketMirrorLinks keep copies of one account's data
+	// in another. See models/mirror.go.
+	BucketMirrors     = "mirrors"
+	BucketMirrorLinks = "mirror_links"
 	// BucketInstances is the instance registry. Only control.db writes it;
 	// it exists, empty, in every database so all of them have one shape.
 	// See server/instances.
@@ -74,7 +80,7 @@ const (
 
 var bucketNames = []string{
 	BucketUsers , BucketSessions , BucketLoginTokens , BucketAPIKeys , BucketInviteLinks , BucketSignInChallenges ,
-	BucketJobs , BucketIPNames , BucketInstances , BucketMeta , BucketSchema ,
+	BucketJobs , BucketIPNames , BucketViewLinks , BucketMirrors , BucketMirrorLinks , BucketInstances , BucketMeta , BucketSchema ,
 	BucketBoards , BucketCards , BucketUserBoards , BucketUserCards , BucketShareLinks ,
 	BucketUserPrefs , BucketSubscriptions , BucketNotifySent , BucketBoardSlugs , BucketFolders ,
 	BucketTrash , BucketProductImages , BucketCardImages , BucketPushSubscriptions , BucketComments ,

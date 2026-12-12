@@ -34,7 +34,7 @@ func commentPayload( principal *access.Principal , board *models.Board , comment
 }
 
 func canEditComment( principal *access.Principal , comment *models.Comment ) ( result bool ) {
-	result = principal.IsGuest() == false && comment.AuthorID != 0 && comment.AuthorID == principal.UserID
+	result = principal.IsGuest() == false && principal.ReadOnly == false && comment.AuthorID != 0 && comment.AuthorID == principal.UserID
 	return
 }
 

@@ -41,7 +41,7 @@ func principalFrom( c fiber.Ctx ) ( principal *access.Principal ) {
 	principal , _ = c.Locals( keyPrincipal ).( *access.Principal )
 	if principal != nil { return }
 	if actor := security.ActorFrom( c ); actor != nil && actor.User != nil {
-		principal = &access.Principal{ UserID: actor.User.ID , Key: actor.APIKey , Name: actor.User.DisplayName , Store: security.StoreFrom( c ) }
+		principal = &access.Principal{ UserID: actor.User.ID , Key: actor.APIKey , Name: actor.User.DisplayName , Store: security.StoreFrom( c ) , ReadOnly: actor.Role == models.RoleViewer }
 	}
 	return
 }
@@ -169,7 +169,7 @@ func ( handlers *Handlers ) MemberPrincipal( c fiber.Ctx ) ( err error ) {
 			return
 		}
 	}
-	c.Locals( keyPrincipal , &access.Principal{ UserID: actor.User.ID , Key: actor.APIKey , Name: actor.User.DisplayName , Store: handlers.store( c ) } )
+	c.Locals( keyPrincipal , &access.Principal{ UserID: actor.User.ID , Key: actor.APIKey , Name: actor.User.DisplayName , Store: handlers.store( c ) , ReadOnly: actor.Role == models.RoleViewer } )
 	err = c.Next()
 	return
 }

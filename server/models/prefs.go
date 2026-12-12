@@ -315,3 +315,37 @@ func EffectiveEvents( store *db.Store , prefs *UserPrefs , user_id uint64 , boar
 	events , source = prefs.WatchDefaults , SourceWatch
 	return
 }
+
+// ---------------------------------------------------------------------------
+// copying an account (POST /api/admin/users/{id}/copy-from)
+// ---------------------------------------------------------------------------
+
+// Display and notification preferences go with a copy, but only to an account
+// that has saved none of its own, and never the Pushover user key or device:
+// those say where this person's notifications go, and the other account's
+// would otherwise land on their phone. A mirror leaves preferences alone, as it
+// does themes: they are how someone likes the app, not what they made in it.
+func init() {
+	RegisterUserData( UserData{ Name: "preferences" , Copy: copyUserPrefs , NotMirrored: settingsNotMirrored } )
+}
+
+func copyUserPrefs( tx *db.Tx , from *User , to *User , ids *IDMap , options CopyOptions ) ( report PartReport , err error ) {
+	theirs := &UserPrefs{}
+	err = tx.Get( db.BucketUserPrefs , encryption.Uint64ToBytes( from.ID ) , theirs )
+	if errors.Is( err , db.ErrNotFound ) {
+		err = nil
+		return
+	}
+	if err != nil { return }
+	err = tx.Get( db.BucketUserPrefs , encryption.Uint64ToBytes( to.ID ) , &UserPrefs{} )
+	if err == nil {
+		report.Skipped = 1
+		return
+	}
+	if errors.Is( err , db.ErrNotFound ) == false { return }
+	copied := *theirs
+	copied.PushoverUserKey , copied.PushoverDevice = "" , ""
+	if err = tx.Put( db.BucketUserPrefs , encryption.Uint64ToBytes( to.ID ) , &copied ); err != nil { return }
+	report.Copied = 1
+	return
+}

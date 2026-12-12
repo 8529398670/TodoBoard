@@ -62,6 +62,11 @@ type Principal struct {
 	// bound to: its own instance's (security.StoreFrom). Everything done for
 	// the principal reads and writes it, never another.
 	Store *db.Store
+	// ReadOnly is a viewer: an account with the viewer role, or someone
+	// looking through a view link. They see what the account sees and change
+	// nothing, so every level stops at View, and the board page shows no
+	// controls that would only answer 403 view_only.
+	ReadOnly bool
 }
 
 func ( principal *Principal ) IsGuest() ( result bool ) {
@@ -138,6 +143,13 @@ func CommentName( principal *Principal , board *models.Board ) ( name string , o
 func Board( principal *Principal , board *models.Board ) ( level Level ) {
 	level = boardLevel( principal , board )
 	level = readOnlyIfArchived( board , level )
+	level = readOnlyForViewer( principal , level )
+	return
+}
+
+func readOnlyForViewer( principal *Principal , level Level ) ( result Level ) {
+	result = level
+	if principal != nil && principal.ReadOnly && result > View { result = View }
 	return
 }
 
@@ -152,7 +164,7 @@ func readOnlyIfArchived( board *models.Board , level Level ) ( result Level ) {
 // is archived. It is the check for what still works on an archived board:
 // unarchiving it and moving it to the trash.
 func Owner( principal *Principal , board *models.Board ) ( result bool ) {
-	result = boardLevel( principal , board ) == Manage && principal.Share == nil
+	result = boardLevel( principal , board ) == Manage && principal.Share == nil && principal.ReadOnly == false
 	return
 }
 
@@ -195,6 +207,7 @@ func List( principal *Principal , board *models.Board , list_id uint64 ) ( level
 		}
 	}
 	level = readOnlyIfArchived( board , level )
+	level = readOnlyForViewer( principal , level )
 	return
 }
 
@@ -230,6 +243,7 @@ func Card( principal *Principal , board *models.Board , card *models.Card ) ( le
 	}
 	if direct > level { level = direct }
 	level = readOnlyIfArchived( board , level )
+	level = readOnlyForViewer( principal , level )
 	return
 }
 

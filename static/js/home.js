@@ -31,6 +31,13 @@ const Home = {
   // is enforced.
   folderMaxDepth: 3,
 
+  // A viewer, or someone looking through a view link, sees the boards and
+  // opens them, but gets no menus, dragging or buttons that change anything:
+  // the server answers all of those with 403 view_only.
+  readOnly() {
+    return !!this.me && this.me.role === "viewer";
+  },
+
   async init( me ) {
     this.me = me;
     const sort = Dom.get( "folder-sort" );
@@ -237,7 +244,7 @@ const Home = {
     if ( folder || this.folders.length ) {
       const closed = this.collapsed().indexOf( folderId ) >= 0;
       const head = Dom.el( "div" , { class: "folder-head" } );
-      if ( folder && this.siblingCount( folder ) > 1 ) {
+      if ( folder && this.siblingCount( folder ) > 1 && !this.readOnly() ) {
         head.appendChild( Dom.el( "span" , {
           class: "folder-grip",
           text: T( "home.folder_drag_symbol" ),
@@ -259,7 +266,7 @@ const Home = {
         this.showFolder( section , open );
       } );
       head.appendChild( toggle );
-      if ( folder ) {
+      if ( folder && !this.readOnly() ) {
         head.appendChild( Ui.iconButton( "three-dots" , T( "home.folder_menu" ) , () => this.editFolder( folder ) ) );
       }
       section.appendChild( head );
@@ -296,7 +303,7 @@ const Home = {
     Markdown.renderInline( board.title , title );
     tile.appendChild( title );
     wrap.appendChild( tile );
-    if ( menu === false ) return wrap;
+    if ( menu === false || this.readOnly() ) return wrap;
     wrap.appendChild( Ui.iconButton( "three-dots" , T( "home.board_menu" ) , ( event ) => ContextMenu.open( event , this.boardMenu( board ) ) , "tile-menu" ) );
     return wrap;
   },
@@ -359,7 +366,7 @@ const Home = {
       const notes = [];
       if ( board.archived ) notes.push( T( "home.archived_for_everyone_plain" ) );
       if ( board.archived_for_me ) notes.push( T( "home.archived_for_me" ) );
-      const actions = Dom.el( "div" , { class: "board-row-actions" } );
+      const actions = Dom.el( "div" , { class: "board-row-actions" , attrs: { "data-write": "" } } );
       if ( board.archived && mine ) actions.appendChild( Ui.button( "home.unarchive" , () => this.archive( board , "everyone" , false ) ) );
       if ( board.archived_for_me ) actions.appendChild( Ui.button( board.archived && mine ? "home.unarchive_me" : "home.unarchive" , () => this.archive( board , "me" , false ) ) );
       if ( mine ) actions.appendChild( Ui.button( "home.delete_board" , () => this.deleteBoard( board ) , "secondary small danger" ) );
@@ -385,7 +392,7 @@ const Home = {
           title,
           Dom.el( "span" , { class: "text-body-secondary small" , text: I18n.fill( "home.trash_deleted" , { date: Dates.format( board.deleted_at , false ) } ) } ),
         ] } ),
-        Dom.el( "div" , { class: "board-row-actions" , children: [
+        Dom.el( "div" , { class: "board-row-actions" , attrs: { "data-write": "" } , children: [
           Ui.button( "home.trash_restore" , () => this.restoreBoard( board ) ),
           Ui.button( "home.trash_delete" , () => this.purgeBoard( board ) , "secondary small danger" ),
         ] } ),
@@ -464,7 +471,7 @@ const Home = {
   // level is its own list, and a list only picks up its direct children, so
   // the lists nest without getting in each other's way.
   bindDragging( root ) {
-    if ( typeof Sortable === "undefined" ) return;
+    if ( typeof Sortable === "undefined" || this.readOnly() ) return;
     // root outlives each render, so its last Sortable has to go first.
     const previous = Sortable.get( root );
     if ( previous ) previous.destroy();

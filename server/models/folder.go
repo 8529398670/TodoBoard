@@ -287,3 +287,10 @@ func SetBoardFolder( store *db.Store , user_id uint64 , board_id uint64 , folder
 	} )
 	return
 }
+
+// Folders only arrange boards on one person's home page, and which folder a
+// board is in is kept on that person's place on the board. Boards are not
+// copied (see board.go), so neither are folders.
+func init() {
+	RegisterUserDataNotCopied( "folders" , "they arrange boards, which are shared and not copied" )
+}

@@ -77,12 +77,12 @@
             <h3 class="sidebar-heading" data-i18n="nav.you_heading"></h3>
             <!-- Its title says who is signed in; see App.labelProfile. -->
             <a class="nav-link" href="#account" data-nav="account" id="profile-link"><i class="bi bi-person" aria-hidden="true"></i><span data-i18n="nav.account"></span></a>
-            <a class="nav-link" href="#appearance" data-nav="appearance"><i class="bi bi-palette" aria-hidden="true"></i><span data-i18n="nav.appearance"></span></a>
-            <a class="nav-link" href="#settings" data-nav="settings"><i class="bi bi-sliders2" aria-hidden="true"></i><span data-i18n="nav.settings"></span></a>
-            <a class="nav-link" href="#notifications" data-nav="notifications"><i class="bi bi-bell" aria-hidden="true"></i><span data-i18n="nav.notifications"></span></a>
-            <a class="nav-link" href="#google" data-nav="google" hidden><i class="bi bi-calendar-event" aria-hidden="true"></i><span data-i18n="nav.google"></span></a>
+            <a class="nav-link" href="#appearance" data-nav="appearance" data-write><i class="bi bi-palette" aria-hidden="true"></i><span data-i18n="nav.appearance"></span></a>
+            <a class="nav-link" href="#settings" data-nav="settings" data-write><i class="bi bi-sliders2" aria-hidden="true"></i><span data-i18n="nav.settings"></span></a>
+            <a class="nav-link" href="#notifications" data-nav="notifications" data-write><i class="bi bi-bell" aria-hidden="true"></i><span data-i18n="nav.notifications"></span></a>
+            <a class="nav-link" href="#google" data-nav="google" data-write hidden><i class="bi bi-calendar-event" aria-hidden="true"></i><span data-i18n="nav.google"></span></a>
             <a class="nav-link" href="#backup" data-nav="backup"><i class="bi bi-archive" aria-hidden="true"></i><span data-i18n="nav.backup"></span></a>
-            <a class="nav-link" href="#pin" data-nav="pin"><i class="bi bi-key" aria-hidden="true"></i><span data-i18n="nav.pin"></span></a>
+            <a class="nav-link" href="#pin" data-nav="pin" data-write><i class="bi bi-key" aria-hidden="true"></i><span data-i18n="nav.pin"></span></a>
             <a class="nav-link" href="#api-keys" data-nav="api-keys"><i class="bi bi-code-square" aria-hidden="true"></i><span data-i18n="nav.api_keys"></span></a>
             <!-- Only while app.show_about is on; see about.js. -->
             <a class="nav-link" href="#about" data-nav="about"><i class="bi bi-info-circle" aria-hidden="true"></i><span data-i18n="nav.about"></span></a>
@@ -117,6 +117,14 @@
       <p id="view-only-banner" class="alert alert-secondary d-flex flex-wrap align-items-center gap-2" role="status" hidden>
         <span class="badge text-bg-secondary"><i class="bi bi-eye" aria-hidden="true"></i> <span data-i18n="app.view_only_badge"></span></span>
         <span data-i18n="app.view_only_body"></span>
+      </p>
+      <!-- Opened through a view link: App.showViewing shows this in place of the
+           banner above. Stop viewing signs the browser out. -->
+      <p id="viewing-banner" class="alert alert-secondary d-flex flex-wrap align-items-center gap-2" role="status" hidden>
+        <span class="badge text-bg-secondary"><i class="bi bi-eye" aria-hidden="true"></i> <span data-i18n="app.viewing_badge"></span></span>
+        <span id="viewing-text"></span>
+        <span id="viewing-label" class="text-body-secondary"></span>
+        <button id="viewing-stop-button" type="button" class="btn btn-sm btn-outline-secondary ms-auto" data-i18n="app.viewing_stop_button"></button>
       </p>
       <p id="maintenance-banner" class="alert alert-warning" role="status" hidden></p>
       <!-- server.announcement, until dismissed. See App.showAnnouncement. -->
@@ -196,6 +204,17 @@
         </div>
       </section>
 
+      <!-- What a view link opens. Nothing is spent until the button is pressed
+           -- see renderViewConfirm in app.js. -->
+      <section id="view-confirm" class="card" hidden>
+        <div class="card-body">
+          <h2 class="h4 card-title" data-i18n="view_confirm.heading"></h2>
+          <p data-i18n="view_confirm.body"></p>
+          <p id="view-switch-warning" class="alert alert-warning" hidden></p>
+          <button id="view-confirm-button" class="btn btn-primary" data-i18n="view_confirm.button"></button>
+        </div>
+      </section>
+
       <!-- What an invite link opens: type a name, then either pick yourself
            from "did you mean" or join as someone new. See join.js. -->
       <section id="join" class="card" hidden>
@@ -248,7 +267,7 @@
         <!-- The boards home: boards I can open, and cards shared with me. See
              home.js. -->
         <section class="view view-stack" data-view="boards" id="home">
-          <div class="card">
+          <div class="card" data-write>
             <div class="card-body">
               <h2 class="h4 mb-3" data-i18n="home.create_heading"></h2>
               <form id="create-board-form" class="row g-3 align-items-end" autocomplete="off">
@@ -277,11 +296,11 @@
           <section id="own-section" class="home-section">
             <div class="home-section-head">
               <h2 class="section-title h5" data-i18n="home.boards_heading"></h2>
-              <select id="folder-sort" class="form-select form-select-sm w-auto" data-i18n-attr="aria-label:home.folder_sort_label,title:home.folder_sort_label">
+              <select id="folder-sort" data-write class="form-select form-select-sm w-auto" data-i18n-attr="aria-label:home.folder_sort_label,title:home.folder_sort_label">
                 <option value="" data-i18n="home.folder_sort_name"></option>
                 <option value="manual" data-i18n="home.folder_sort_manual"></option>
               </select>
-              <button type="button" id="new-folder-button" class="btn btn-sm btn-outline-secondary" data-i18n="home.new_folder"></button>
+              <button type="button" id="new-folder-button" data-write class="btn btn-sm btn-outline-secondary" data-i18n="home.new_folder"></button>
             </div>
             <div id="board-folders" class="board-folders"></div>
             <p id="no-boards" class="text-body-secondary" data-i18n="home.no_boards" hidden></p>
@@ -325,7 +344,7 @@
             <div id="board-trash-body" hidden>
               <p class="text-body-secondary small" data-i18n="home.trash_hint"></p>
               <ul id="board-trash" class="link-list trash-list"></ul>
-              <button type="button" id="board-trash-empty" class="btn btn-sm btn-outline-danger" data-i18n="home.trash_empty"></button>
+              <button type="button" id="board-trash-empty" data-write class="btn btn-sm btn-outline-danger" data-i18n="home.trash_empty"></button>
             </div>
           </section>
         </section>
@@ -348,7 +367,7 @@
 
             <!-- A login link for yourself; see login_link.js.
                  Sessions only: an API key cannot mint one. -->
-            <div id="own-login-panel" data-write hidden>
+            <div id="own-login-panel" data-write data-sign-in hidden>
               <hr />
               <h3 class="h6" data-i18n="own_login.heading"></h3>
               <p class="text-body-secondary" data-i18n="own_login.description"></p>
@@ -381,7 +400,7 @@
 
             <!-- Password sign-in, while the owner has auth.passwords on; see
                  password.js. -->
-            <div id="password-panel" data-write hidden>
+            <div id="password-panel" data-write data-sign-in hidden>
               <hr />
               <h3 class="h6" data-i18n="password.heading"></h3>
               <p class="text-body-secondary" data-i18n="password.description"></p>
@@ -413,7 +432,7 @@
             </div>
 
             <!-- Two-factor sign-in with an authenticator app; see two_factor.js. -->
-            <div id="two-factor-panel" data-write hidden>
+            <div id="two-factor-panel" data-write data-sign-in hidden>
               <hr />
               <h3 class="h6" data-i18n="two_factor.heading"></h3>
               <p class="text-body-secondary" data-i18n="two_factor.description"></p>
@@ -458,7 +477,7 @@
             </div>
 
             <!-- Where this account is signed in; see sessions.js. -->
-            <div id="sessions-panel" hidden>
+            <div id="sessions-panel" data-sign-in hidden>
               <hr />
               <h3 class="h6" data-i18n="sessions.heading"></h3>
               <p class="text-body-secondary" data-i18n="sessions.description"></p>
@@ -479,6 +498,15 @@
               <button type="button" id="sessions-revoke-others" class="btn btn-outline-danger" data-i18n="sessions.revoke_others_button" hidden></button>
             </div>
 
+            <!-- Links that show this account read-only to whoever holds one, with
+                 no sign-in; see view_links.js. A viewer makes none, and nobody
+                 looking through a view link sees this. -->
+            <div id="view-links-card" data-write data-sign-in hidden>
+              <hr />
+              <h3 class="h6" data-i18n="view_links.heading"></h3>
+              <div id="view-links-body"></div>
+            </div>
+
             <hr />
 
             <button id="logout-button" class="btn btn-outline-danger" data-i18n="account.logout_button"></button>
@@ -488,7 +516,7 @@
         <!-- Your themes, and for admins the defaults everyone starts from.
              Drawn by themes_editor.js; see theme.js for where they are kept.
              A board's own theme is in its Board settings. -->
-        <section class="view view-stack" data-view="appearance" id="appearance">
+        <section class="view view-stack" data-view="appearance" id="appearance" data-write>
           <h2 class="h4 mb-0" data-i18n="theme.heading"></h2>
           <ul class="nav nav-tabs" id="theme-tabs" role="tablist" hidden>
             <li class="nav-item" role="presentation">
@@ -520,7 +548,7 @@
 
         <!-- Dates and times, card numbering, label colours: the personal
              settings that are not the theme. See user_settings.js. -->
-        <section class="card view" data-view="settings" id="display-settings">
+        <section class="card view" data-view="settings" id="display-settings" data-write>
           <div class="card-body">
             <h2 class="h4 mb-3" data-i18n="user_settings.account_heading"></h2>
             <div id="user-settings-root"></div>
@@ -528,7 +556,7 @@
         </section>
 
         <!-- Push notifications through Pushover; see notify_settings.js. -->
-        <section class="card view" data-view="notifications" id="notifications">
+        <section class="card view" data-view="notifications" id="notifications" data-write>
           <div class="card-body">
             <h2 class="h4 mb-3" data-i18n="notify.settings_heading"></h2>
             <p><span id="notify-summary" class="badge text-bg-secondary"></span></p>
@@ -539,7 +567,7 @@
         </section>
 
         <!-- Google Calendar sync; see google_settings.js. -->
-        <section class="card view" data-view="google" id="google-panel">
+        <section class="card view" data-view="google" id="google-panel" data-write>
           <div class="card-body">
             <h2 class="h4 mb-3" data-i18n="google.heading"></h2>
             <div id="google-root"></div>
@@ -554,14 +582,14 @@
             <p class="text-body-secondary" data-i18n="backup.description"></p>
             <div class="row-actions">
               <button type="button" id="backup-download" class="btn btn-outline-secondary" data-i18n="backup.download_button"></button>
-              <button type="button" id="backup-import" class="btn btn-outline-secondary" data-i18n="backup.import_button"></button>
+              <button type="button" id="backup-import" data-write class="btn btn-outline-secondary" data-i18n="backup.import_button"></button>
             </div>
             <p id="backup-status" class="alert mt-3 mb-0" role="status" hidden></p>
           </div>
         </section>
 
         <!-- Only for non-admin accounts; see pin.js. -->
-        <section class="card view" data-view="pin" id="pin-panel" data-write hidden>
+        <section class="card view" data-view="pin" id="pin-panel" data-write data-sign-in hidden>
           <div class="card-body">
             <h2 class="h4 mb-3" data-i18n="pin.heading"></h2>
             <p class="text-body-secondary" data-i18n="pin.description"></p>
@@ -585,7 +613,7 @@
           select is revealed only for an admin (see keys.js) because a key can
           never carry more permission than the account that owns it.
         -->
-        <section class="view view-stack" data-view="api-keys" id="api-keys-panel" hidden>
+        <section class="view view-stack" data-view="api-keys" id="api-keys-panel" data-sign-in hidden>
           <div class="card">
           <div class="card-body">
             <h2 class="h4 mb-3" data-i18n="api_keys.heading"></h2>
@@ -710,7 +738,7 @@
           </section>
           <!-- The owner inside an instance has no two-factor of its own: this
                says where it is, on the owner's account on the Instances side. -->
-          <section class="card" id="two-factor-seat-panel" hidden>
+          <section class="card" id="two-factor-seat-panel" data-sign-in hidden>
             <div class="card-body">
               <h3 class="card-title" data-i18n="two_factor.heading"></h3>
               <p class="text-body-secondary mb-0" data-i18n="two_factor.seat_note"></p>
@@ -723,7 +751,7 @@
             it. Nothing here the API keys card cannot do; it saves the reading.
             See mcp.js.
           -->
-          <div class="card" id="mcp-panel" hidden>
+          <div class="card" id="mcp-panel" data-sign-in hidden>
             <div class="card-body">
               <h2 class="h4 mb-3" data-i18n="mcp.heading"></h2>
               <p class="text-body-secondary" data-i18n="mcp.description"></p>
@@ -906,6 +934,23 @@
                   <tbody></tbody>
                 </table>
               </div>
+            </div>
+            <!-- One account's view links, from its View links action. See ViewLinks.showFor. -->
+            <div id="user-view-links" class="mt-4" hidden>
+              <div class="d-flex align-items-center justify-content-between gap-2 mb-2">
+                <h3 id="user-view-links-heading" class="h6 mb-0"></h3>
+                <button type="button" id="user-view-links-close" class="btn-close" data-i18n-attr="aria-label:ui.close,title:ui.close"></button>
+              </div>
+              <div id="user-view-links-body"></div>
+            </div>
+
+            <!-- One account's mirrors, from its Mirrors action. See Mirrors.showFor. -->
+            <div id="user-mirrors" class="mt-4" hidden>
+              <div class="d-flex align-items-center justify-content-between gap-2 mb-2">
+                <h3 id="user-mirrors-heading" class="h6 mb-0"></h3>
+                <button type="button" id="user-mirrors-close" class="btn-close" data-i18n-attr="aria-label:ui.close,title:ui.close"></button>
+              </div>
+              <div id="user-mirrors-body"></div>
             </div>
           </div>
         </section>
@@ -1287,6 +1332,8 @@
   <script src="/vendor/qrcode.js"></script>
   <script src="/js/qr.js"></script>
   <script src="/js/login_links.js"></script>
+  <script src="/js/view_links.js"></script>
+  <script src="/js/mirrors.js"></script>
   <script src="/js/login_link.js"></script>
   <script src="/js/password.js"></script>
   <script src="/js/two_factor.js"></script>
@@ -1308,6 +1355,7 @@
   <script src="/js/user_settings.js"></script>
   <script src="/js/instances.js"></script>
   <script src="/js/fresh.js"></script>
+  <script src="/js/changes.js"></script>
   <script src="/js/live.js"></script>
   <script src="/js/app.js"></script>
 </body>

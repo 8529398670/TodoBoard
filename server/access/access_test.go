@@ -191,3 +191,20 @@ func TestQuickLinkGrantsOnlyItsCardWhileAllowed( t *testing.T ) {
 	board.AllowQuickShare = false
 	if Card( guest , board , card ) != None { t.Errorf( "a paused link still reads its card" ) }
 }
+
+// A viewer (the viewer role, or a view link) sees what the account sees and
+// changes nothing: every level stops at View, and they are never the owner.
+func TestReadOnlyStopsAtView( t *testing.T ) {
+	board := &models.Board{ ID: 1 , OwnerID: 10 , Members: map[uint64]string{ 11: models.BoardRoleEditor } ,
+		Lists: []*models.List{ { ID: 5 , Title: "To do" } } }
+	card := &models.Card{ ID: 7 , BoardID: 1 , ListID: 5 , SharedWith: map[uint64]string{ 12: "edit" } }
+	for _ , user := range []uint64{ 10 , 11 } {
+		principal := &Principal{ UserID: user , ReadOnly: true }
+		if got := Board( principal , board ); got != View { t.Fatalf( "user %d board: %v" , user , got ) }
+		if got := List( principal , board , 5 ); got != View { t.Fatalf( "user %d list: %v" , user , got ) }
+		if got := Card( principal , board , card ); got != View { t.Fatalf( "user %d card: %v" , user , got ) }
+		if Owner( principal , board ) { t.Fatalf( "user %d is the owner" , user ) }
+	}
+	if got := Card( &Principal{ UserID: 12 , ReadOnly: true } , board , card ); got != View { t.Fatalf( "a card shared for edit: %v" , got ) }
+	if got := Board( &Principal{ UserID: 10 } , board ); got != Manage { t.Fatalf( "the owner, not read-only: %v" , got ) }
+}
