@@ -326,7 +326,8 @@ func EffectiveEvents( store *db.Store , prefs *UserPrefs , user_id uint64 , boar
 // would otherwise land on their phone. A mirror leaves preferences alone, as it
 // does themes: they are how someone likes the app, not what they made in it.
 func init() {
-	RegisterUserData( UserData{ Name: "preferences" , Copy: copyUserPrefs , NotMirrored: settingsNotMirrored } )
+	RegisterUserData( UserData{ Name: "preferences" , Copy: copyUserPrefs , NotMirrored: settingsNotMirrored ,
+		Export: exportUserPrefs , Import: importUserPrefs , Left: leftUserPrefs } )
 }
 
 func copyUserPrefs( tx *db.Tx , from *User , to *User , ids *IDMap , options CopyOptions ) ( report PartReport , err error ) {

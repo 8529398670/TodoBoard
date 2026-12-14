@@ -1098,8 +1098,16 @@ func containsID( ids []uint64 , target uint64 ) ( result bool ) {
 // copies them: the cards, comments, pictures, trash, share links and card
 // links on a board go with the board, and a person's notification settings
 // for a board or card follow being on it. A mirror leaves them out too.
+//
+// Moving an account to another instance does carry them (AUTH-87): the
+// boards it owns go along, and its notification settings for those boards
+// (board_transfer.go). Single cards shared with it stay: they are other
+// people's. boards comes before board_notifications and folders, which read
+// its new ids.
 func init() {
-	RegisterUserDataNotCopied( "boards" , "shared with the board's members, with their cards, comments and pictures: add the person to the board instead" )
+	RegisterUserData( UserData{ Name: "boards" , NotCopied: "shared with the board's members, with their cards, comments and pictures: add the person to the board instead" ,
+		Export: exportBoards , Import: importBoards , Left: leftBoards } )
 	RegisterUserDataNotCopied( "shared_cards" , "single cards shared by someone else's board: share the card with the person instead" )
-	RegisterUserDataNotCopied( "board_notifications" , "per board and per card, so they follow being on the board" )
+	RegisterUserData( UserData{ Name: "board_notifications" , NotCopied: "per board and per card, so they follow being on the board" ,
+		Export: exportBoardNotifications , Import: importBoardNotifications , Left: leftBoardNotifications } )
 }

@@ -290,7 +290,10 @@ func SetBoardFolder( store *db.Store , user_id uint64 , board_id uint64 , folder
 
 // Folders only arrange boards on one person's home page, and which folder a
 // board is in is kept on that person's place on the board. Boards are not
-// copied (see board.go), so neither are folders.
+// copied (see board.go), so neither are folders. A move to another instance
+// carries them, with the boards that moved filed in them again
+// (board_transfer.go).
 func init() {
-	RegisterUserDataNotCopied( "folders" , "they arrange boards, which are shared and not copied" )
+	RegisterUserData( UserData{ Name: "folders" , NotCopied: "they arrange boards, which are shared and not copied" ,
+		Export: exportFolders , Import: importFolders , Left: leftFolders } )
 }

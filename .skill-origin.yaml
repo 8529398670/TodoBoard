@@ -1,7 +1,7 @@
 # Written by the skill that scaffolded this app; `webserver-upgrade` reads and
 # updates it. Commit it: it is how an update knows where this app started.
 skill: go-webserver
-commit: 6b195963d0a89d266879e2f7d7e7d404067209e9
+commit: d62167ac5884756d3869126f83010939040afbed
 project_name: "TodoBoard"
 slug: todoboard
 module_path: todoboard
