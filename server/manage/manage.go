@@ -60,6 +60,10 @@ Usage:
   reset-2fa       -user-id 3         take two-factor sign-in off an account
   delete-user     -user-id 3 -yes    remove the account and everything it held
   transfer-owner  -user-id 3         make another enabled admin the owner
+  transfer-boards -from 1 -to 8 [-keep editor|viewer] [-dry-run]
+                                     give every board one account owns (trashed
+                                     too) to another in the same instance; -keep
+                                     leaves the old owner on them as a member
   list-keys       [-user-id 3]       API keys, whose they are, when last used
   create-key      -user-id 3 -name "CI" [-role user] [-days 90]
   portal-connect  [-name ProjectPortal] [-days 365]   ProjectPortal's own account and admin key
@@ -139,6 +143,7 @@ type backend interface {
 	ResetTwoFactor( user_id uint64 ) ( err error )
 	DeleteUser( user_id uint64 ) ( removed models.Revoked , err error )
 	TransferOwner( user_id uint64 ) ( user control.UserResponse , err error )
+	TransferBoards( from_id uint64 , to_id uint64 , keep_role string , dry_run bool ) ( moved []models.HandedBoard , err error )
 	ListAPIKeys( user_id uint64 ) ( keys []control.APIKeyResponse , err error )
 	CreateAPIKey( user_id uint64 , name string , role string , expires_in_days *int ) ( key control.APIKeyResponse , err error )
 	PortalConnect( name string , days int ) ( key control.APIKeyResponse , err error )
@@ -258,6 +263,8 @@ func Run( arguments []string ) ( err error ) {
 		err = commandResetTwoFactor( back , rest )
 	case "delete-user":
 		err = commandDeleteUser( back , rest )
+	case "transfer-boards":
+		err = commandTransferBoards( back , rest )
 	case "transfer-owner":
 		err = commandTransferOwner( back , rest )
 	case "list-keys":
@@ -425,6 +432,11 @@ func ( b *controlBackend ) ResetTwoFactor( user_id uint64 ) ( err error ) {
 
 func ( b *controlBackend ) DeleteUser( user_id uint64 ) ( removed models.Revoked , err error ) {
 	removed , err = b.client.DeleteUser( user_id )
+	return
+}
+
+func ( b *controlBackend ) TransferBoards( from_id uint64 , to_id uint64 , keep_role string , dry_run bool ) ( moved []models.HandedBoard , err error ) {
+	moved , err = b.client.TransferBoards( from_id , to_id , keep_role , dry_run )
 	return
 }
 
@@ -608,6 +620,14 @@ func ( b *directBackend ) DeleteUser( user_id uint64 ) ( removed models.Revoked 
 	removed , err = models.DeleteUser( b.store , user_id , 0 )
 	if errors.Is( err , db.ErrNotFound ) {
 		err = fmt.Errorf( "no user with id %d" , user_id )
+	}
+	return
+}
+
+func ( b *directBackend ) TransferBoards( from_id uint64 , to_id uint64 , keep_role string , dry_run bool ) ( moved []models.HandedBoard , err error ) {
+	moved , err = models.TransferBoards( b.store , from_id , to_id , keep_role , dry_run )
+	if errors.Is( err , db.ErrNotFound ) {
+		err = fmt.Errorf( "no user with id %d or %d in this instance" , from_id , to_id )
 	}
 	return
 }
@@ -1296,6 +1316,29 @@ func commandDeleteUser( back backend , arguments []string ) ( err error ) {
 	removed , err := back.DeleteUser( *user_id )
 	if err != nil { return }
 	fmt.Printf( "user #%d deleted, with %d sessions, %d login links and %d API keys\n" , *user_id , removed.Sessions , removed.LoginLinks , removed.APIKeys )
+	return
+}
+
+// commandTransferBoards hands one account's boards to another. -dry-run
+// lists what would move and writes nothing.
+func commandTransferBoards( back backend , arguments []string ) ( err error ) {
+	set := flag.NewFlagSet( "transfer-boards" , flag.ExitOnError )
+	from_id := set.Uint64( "from" , 0 , "id of the account that owns the boards now" )
+	to_id := set.Uint64( "to" , 0 , "id of the account that takes them over" )
+	keep_role := set.String( "keep" , "" , "editor or viewer: keep the old owner on each board; empty removes it" )
+	dry_run := set.Bool( "dry-run" , false , "list what would move, change nothing" )
+	set.Parse( arguments )
+
+	moved , err := back.TransferBoards( *from_id , *to_id , *keep_role , *dry_run )
+	if err != nil { return }
+	for _ , board := range moved {
+		state := ""
+		if board.Trashed { state = " (in trash)" }
+		fmt.Printf( "%-8d %s%s, %d members after\n" , board.ID , board.Title , state , board.Members )
+	}
+	verb := "moved"
+	if *dry_run { verb = "would move" }
+	fmt.Printf( "%s %d boards from user #%d to user #%d\n" , verb , len( moved ) , *from_id , *to_id )
 	return
 }
 

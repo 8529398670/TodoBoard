@@ -265,6 +265,11 @@ func ( client *Client ) DeleteUser( user_id uint64 ) ( removed models.Revoked , 
 	return
 }
 
+func ( client *Client ) TransferBoards( from_id uint64 , to_id uint64 , keep_role string , dry_run bool ) ( moved []models.HandedBoard , err error ) {
+	err = client.do( http.MethodPost , "/v1/boards/transfer" , TransferBoardsRequest{ FromID: from_id , ToID: to_id , KeepRole: keep_role , DryRun: dry_run } , &moved )
+	return
+}
+
 func ( client *Client ) TransferOwner( user_id uint64 ) ( user UserResponse , err error ) {
 	err = client.do( http.MethodPost , "/v1/owner" , TransferOwnerRequest{ UserID: user_id } , &user )
 	return

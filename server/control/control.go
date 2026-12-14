@@ -234,6 +234,7 @@ func ( server *Server ) routes() ( handler http.Handler ) {
 	mux.HandleFunc( "POST /v1/users/{id}/reset-two-factor" , server.handleResetTwoFactor )
 	mux.HandleFunc( "POST /v1/users/{id}/delete" , server.handleDeleteUser )
 	mux.HandleFunc( "POST /v1/owner" , server.handleTransferOwner )
+	mux.HandleFunc( "POST /v1/boards/transfer" , server.handleTransferBoards )
 	mux.HandleFunc( "GET /v1/api-keys" , server.handleListAPIKeys )
 	mux.HandleFunc( "POST /v1/api-keys" , server.handleCreateAPIKey )
 	mux.HandleFunc( "POST /v1/portal-connect" , server.handlePortalConnect )
@@ -355,6 +356,14 @@ func userResponse( user *models.User , owner_id uint64 , credential string ) ( r
 		Credential:  credential,
 	}
 	return
+}
+
+// TransferBoardsRequest is the body of POST /v1/boards/transfer.
+type TransferBoardsRequest struct {
+	FromID   uint64 `json:"from_id"`
+	ToID     uint64 `json:"to_id"`
+	KeepRole string `json:"keep_role"`
+	DryRun   bool   `json:"dry_run"`
 }
 
 // TransferOwnerRequest is the body of POST /v1/owner.
@@ -885,6 +894,27 @@ func ( server *Server ) handleDeleteUser( w http.ResponseWriter , r *http.Reques
 		writeError( w , http.StatusNotFound , fmt.Sprintf( "no user with id %d" , user_id ) )
 	case errors.Is( err , models.ErrOwnerProtected ):
 		writeError( w , http.StatusForbidden , err.Error() )
+	default:
+		writeError( w , http.StatusInternalServerError , err.Error() )
+	}
+}
+
+// handleTransferBoards is models.TransferBoards in the request's instance.
+func ( server *Server ) handleTransferBoards( w http.ResponseWriter , r *http.Request ) {
+	store , release , scope_ok := server.scoped( w , r )
+	if scope_ok == false { return }
+	defer release()
+	body := TransferBoardsRequest{}
+	if decodeBody( w , r , &body ) == false { return }
+
+	moved , err := models.TransferBoards( store , body.FromID , body.ToID , body.KeepRole , body.DryRun )
+	switch {
+	case err == nil:
+		writeJSON( w , http.StatusOK , moved )
+	case errors.Is( err , db.ErrNotFound ):
+		writeError( w , http.StatusNotFound , "no such user in this instance" )
+	case errors.Is( err , models.ErrBadInput ):
+		writeError( w , http.StatusBadRequest , "from and to must be two different users, keep-role editor, viewer or empty" )
 	default:
 		writeError( w , http.StatusInternalServerError , err.Error() )
 	}
