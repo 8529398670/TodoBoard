@@ -35,7 +35,7 @@ func TestCalendarBoard( t *testing.T ) {
 	done , _ := CreateCard( store , board.ID , board.Lists[ 0 ].ID , "Old done" , nil , owner.ID , "Owner" )
 	yes := true
 	PatchCard( store , board.ID , done.ID , &CardPatch{ Done: &yes } , "Owner" )
-	own_day := "2026-12-25"
+	own_day := time.Now().UTC().AddDate( 0 , 1 , 0 ).Format( dayLayout )
 	kept , _ := CreateCard( store , board.ID , board.Lists[ 1 ].ID , "Has its own day" , nil , owner.ID , "Owner" )
 	PatchCard( store , board.ID , kept.ID , &CardPatch{ Day: &own_day } , "Owner" )
 	loose , _ := CreateCard( store , board.ID , board.Lists[ 2 ].ID , "No date column" , nil , owner.ID , "Owner" )

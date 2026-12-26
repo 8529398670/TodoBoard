@@ -83,7 +83,6 @@ const Instances = {
       Dom.el( "td" , { children: [ Dom.rowActions( instance.name , this.actions( instance ) ) ] } ),
     ] } ) ) );
     if ( listing.instances.length === 0 ) Pager.empty( Dom.get( "instances-table" ) );
-    Pager.label( "instances-table" );
   },
 
   status( instance ) {

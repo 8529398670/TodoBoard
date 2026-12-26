@@ -69,6 +69,8 @@ const Keys = {
   // Boards reached through one shared card count too: a key can be kept off
   // those, or held to them, the same as any other.
   async loadBoards() {
+    // The owner's control session has no boards: the route is a 404 there.
+    if ( this.me.scope === "c" ) return;
     const found = await Api.listBoards();
     const titles = new Map();
     found.boards.forEach( function ( board ) { titles.set( board.id , board.title ); } );
