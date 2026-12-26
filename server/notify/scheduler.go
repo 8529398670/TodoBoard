@@ -3,6 +3,7 @@ package notify
 import (
 	fmt "fmt"
 	log "log"
+	slices "slices"
 	time "time"
 
 	db "todoboard/server/db"
@@ -18,6 +19,7 @@ const (
 	// if it is no older than this; after that it is stale news and skipped.
 	reminderGrace = 6 * time.Hour
 	overdueGrace  = 24 * time.Hour
+	alertGrace    = 24 * time.Hour
 
 	ledgerKeep = 30 * 24 * time.Hour
 )
@@ -89,6 +91,68 @@ func ( service *Service ) scheduleLoop() {
 			safely( "ledger purge" , service.purgeLedger )
 		}
 	}
+}
+
+// alertLoop checks alerts at the start of every minute, which is as fine as
+// one can be set in the browser, so each goes out at the time it names.
+func ( service *Service ) alertLoop() {
+	safely( "alert check" , service.checkAlerts )
+	for {
+		now := time.Now()
+		timer := time.NewTimer( now.Truncate( time.Minute ).Add( time.Minute ).Sub( now ) )
+		select {
+		case <-service.stop:
+			timer.Stop()
+			return
+		case <-timer.C:
+			safely( "alert check" , service.checkAlerts )
+		}
+	}
+}
+
+func ( service *Service ) checkAlerts() {
+	failures := service.stores.Each( func( store *db.Store ) error {
+		return service.in( store ).checkAlerts()
+	} )
+	for scope , err := range failures { log.Printf( "[notify] alert check in %q failed: %v" , scope , err ) }
+}
+
+// checkAlerts sends the alerts whose time has come. Each is handled once: one
+// for a card that is done, archived or gone, or for someone who has paused
+// notifications or can no longer see the card, is dropped, not kept for later.
+func ( service inScope ) checkAlerts() ( err error ) {
+	now := service.now()
+	alerts , err := models.TakeDueAlerts( service.store , now )
+	if err != nil { return }
+	for _ , alert := range alerts {
+		if now.Sub( alert.At ) > alertGrace { continue }
+		board , board_err := models.GetBoard( service.store , alert.BoardID )
+		if board_err != nil || board.Archived() { continue }
+		card , card_err := models.GetCard( service.store , alert.BoardID , alert.CardID )
+		if card_err != nil || card.Done || card.Archived { continue }
+		if slices.Contains( recipients( board , card ) , alert.UserID ) == false { continue }
+		prefs := service.prefsFor( alert.UserID )
+		if prefs == nil { continue }
+		service.sendAlert( board , card , alert , prefs )
+	}
+	return
+}
+
+func ( service inScope ) sendAlert( board *models.Board , card *models.Card , alert models.DueAlert , prefs *models.UserPrefs ) {
+	list_title := ""
+	if list := board.List( card.ListID ); list != nil { list_title = list.Title }
+	values := map[string]string{
+		"card":  card.Title,
+		"board": board.Title,
+		"list":  list_title,
+		"time":  alert.At.In( prefs.Location() ).Format( service.text( "push.due_time_format" , nil ) ),
+	}
+	service.enqueue( alert.UserID , prefs , service.linked( Notice{
+		Title:  service.text( "push.alert_title" , values ),
+		Body:   service.text( "push.alert_body" , values ),
+		TTL:    importantTTL,
+		Urgent: true,
+	} , board.ID , card.ID ) )
 }
 
 // checkDue checks every active instance in turn: one failing does not stop

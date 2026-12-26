@@ -581,6 +581,18 @@ func ( handlers *Handlers ) mountDeclared( app *fiber.App ) {
 		Tag: "Cards",
 		Errors: []int{ 400 , 401 , 403 , 404 , 409 },
 	} , handlers.patchCard , handlers.Guard.RequireLogin )
+	apidoc.Mount( app , "GET" , "/api/boards/{board_id}/cards/{card_id}/alerts" , apidoc.Op{
+		Summary: "Your alerts for a card",
+		Description: "The exact times you asked to be alerted about this card (at), soonest first, with whether push is on and whether anything would reach you. Only you see them, and each leaves the list once it goes off.",
+		Tag: "Notifications",
+		Errors: []int{ 400 , 401 },
+	} , handlers.getCardAlerts , handlers.Guard.RequireLogin )
+	apidoc.Mount( app , "POST" , "/api/boards/{board_id}/cards/{card_id}/alerts" , apidoc.Op{
+		Summary: "Set your alerts for a card",
+		Description: "Be alerted about a card at exact times, on top of any due-date reminders. The card needs no due date. The list replaces the one you had; empty clears it. A card that is done or archived by then does not alert. alert_past: a time has already passed; too_many_alerts: more than 10. Answers as get_card_alerts does.",
+		Tag: "Notifications",
+		Errors: []int{ 400 , 401 , 403 },
+	} , handlers.setCardAlerts , handlers.Guard.RequireLogin )
 	apidoc.Mount( app , "POST" , "/api/boards/{board_id}/cards/{card_id}/checklist" , apidoc.Op{
 		Summary: "Add a checklist item",
 		Description: "Add an item to the end of a card's checklist. Returns the card. Needs edit rights on the card.",
@@ -2409,6 +2421,12 @@ func ( handlers *Handlers ) registerDeclaredTools( server *mcp.Server ) {
 		Description: "One card in full: title, description, column, labels, assignees, dates, checklist, its place in the board's ranking (rank_place, 0 for none), and rev (pass rev back to update_card when changing the title or description).",
 		ReadOnly: true,
 	} , nil ) )
+	server.Register( mcp.ForRoute( "GET /api/boards/{board_id}/cards/{card_id}/alerts" , handlers.getCardAlerts , mcp.Tool{
+		Name: "get_card_alerts",
+		Title: "Your alerts for a card",
+		Description: "The exact times you asked to be alerted about this card (at), soonest first, with whether push is on and whether anything would reach you. Only you see them, and each leaves the list once it goes off.",
+		ReadOnly: true,
+	} , nil ) )
 	server.Register( mcp.ForRoute( "GET /api/boards/{board_id}/cards/{card_id}/subscription" , handlers.getCardSubscription , mcp.Tool{
 		Name: "get_card_subscription",
 		Title: "Your notifications for a card",
@@ -2593,6 +2611,11 @@ func ( handlers *Handlers ) registerDeclaredTools( server *mcp.Server ) {
 		Name: "set_board_subscription",
 		Title: "Set your notifications for a board",
 		Description: "Choose which of the board's events reach you, or clear your choice (events null) so your defaults apply again. Answers as get_board_subscription does.",
+	} , nil ) )
+	server.Register( mcp.ForRoute( "POST /api/boards/{board_id}/cards/{card_id}/alerts" , handlers.setCardAlerts , mcp.Tool{
+		Name: "set_card_alerts",
+		Title: "Set your alerts for a card",
+		Description: "Be alerted about a card at exact times, on top of any due-date reminders. The card needs no due date. The list replaces the one you had; empty clears it. A card that is done or archived by then does not alert. alert_past: a time has already passed; too_many_alerts: more than 10. Answers as get_card_alerts does. Read them with get_card_alerts first and send them back with yours added: what you leave out is removed.",
 	} , nil ) )
 	server.Register( mcp.ForRoute( "POST /api/boards/{board_id}/cards/{card_id}/subscription" , handlers.setCardSubscription , mcp.Tool{
 		Name: "set_card_subscription",

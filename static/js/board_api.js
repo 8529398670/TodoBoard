@@ -156,6 +156,8 @@ class BoardClient {
   setCardSubscription( cardId , events ) {
     return this.post( "/" + this.boardId + "/cards/" + cardId + "/subscription" , { events: events } );
   }
+  cardAlerts( cardId )             { return this.get( "/" + this.boardId + "/cards/" + cardId + "/alerts" ); }
+  setCardAlerts( cardId , at )     { return this.post( "/" + this.boardId + "/cards/" + cardId + "/alerts" , { at: at } ); }
   // How the board looks to this member alone.
   setMyView( fields )              { return this.post( "/" + this.boardId + "/my-view" , fields ); }
   setMyGoogle( sync )              { return this.post( "/" + this.boardId + "/my-view/google" , { sync: sync } ); }

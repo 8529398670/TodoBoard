@@ -86,6 +86,7 @@ Every tool POST /mcp offers. Written by scripts/api_docs.sh from the registered 
 | [`get_board_notes`](#get_board_notes) | [`GET /api/boards/{board_id}/notes`](api.md#get-apiboardsboard_idnotes) | any key | Read a board's purpose and notes |
 | [`get_board_subscription`](#get_board_subscription) | [`GET /api/boards/{board_id}/subscription`](api.md#get-apiboardsboard_idsubscription) | any key | Your notifications for a board |
 | [`get_card`](#get_card) | [`GET /api/boards/{board_id}/cards/{card_id}`](api.md#get-apiboardsboard_idcardscard_id) | any key | Read a card |
+| [`get_card_alerts`](#get_card_alerts) | [`GET /api/boards/{board_id}/cards/{card_id}/alerts`](api.md#get-apiboardsboard_idcardscard_idalerts) | any key | Your alerts for a card |
 | [`get_card_subscription`](#get_card_subscription) | [`GET /api/boards/{board_id}/cards/{card_id}/subscription`](api.md#get-apiboardsboard_idcardscard_idsubscription) | any key | Your notifications for a card |
 | [`get_google_calendar`](#get_google_calendar) | [`GET /api/google`](api.md#get-apigoogle) | any key | Your Google Calendar connection |
 | [`get_notify_prefs`](#get_notify_prefs) | [`GET /api/notify/prefs`](api.md#get-apinotifyprefs) | any key | Your notification settings |
@@ -119,6 +120,7 @@ Every tool POST /mcp offers. Written by scripts/api_docs.sh from the registered 
 | [`send_test_notification`](#send_test_notification) | [`POST /api/notify/test`](api.md#post-apinotifytest) | any key | Send yourself a test notification |
 | [`set_board_folder`](#set_board_folder) | [`POST /api/boards/{board_id}/folder`](api.md#post-apiboardsboard_idfolder) | any key | File a board in a folder |
 | [`set_board_subscription`](#set_board_subscription) | [`POST /api/boards/{board_id}/subscription`](api.md#post-apiboardsboard_idsubscription) | any key | Set your notifications for a board |
+| [`set_card_alerts`](#set_card_alerts) | [`POST /api/boards/{board_id}/cards/{card_id}/alerts`](api.md#post-apiboardsboard_idcardscard_idalerts) | any key | Set your alerts for a card |
 | [`set_card_subscription`](#set_card_subscription) | [`POST /api/boards/{board_id}/cards/{card_id}/subscription`](api.md#post-apiboardsboard_idcardscard_idsubscription) | any key | Set your notifications for a card |
 | [`set_display`](#set_display) | [`POST /api/account/display`](api.md#post-apiaccountdisplay) | any key | Save your display settings |
 | [`set_google_calendar`](#set_google_calendar) | [`POST /api/google`](api.md#post-apigoogle) | any key | Choose your Google calendar |
@@ -1517,6 +1519,23 @@ One card in full: title, description, column, labels, assignees, dates, checklis
 | `board` | string or integer | yes |  | The board's id, or its URL slug (the part after /b/), from list_boards. |
 | `card_id` | integer | yes |  | A card's id, from get_board or find_cards. |
 
+## get_card_alerts
+
+The exact times you asked to be alerted about this card (at), soonest first, with whether push is on and whether anything would reach you. Only you see them, and each leaves the list once it goes off.
+
+|  |  |
+|---|---|
+| Route | [`GET /api/boards/{board_id}/cards/{card_id}/alerts`](api.md#get-apiboardsboard_idcardscard_idalerts) |
+| Read only | yes |
+| Destructive | no |
+
+**Arguments**
+
+| Field | Type | Required | Limits | Description |
+|---|---|---|---|---|
+| `board` | string or integer | yes |  | The board's id, or its URL slug (the part after /b/), from list_boards. |
+| `card_id` | integer | yes |  | A card's id, from get_board or find_cards. |
+
 ## get_card_subscription
 
 Which of the card's events reach you and where that comes from (source: your defaults, the board's override or this card's), with whether push is on and whether anything would reach you.
@@ -2075,6 +2094,24 @@ Choose which of the board's events reach you, or clear your choice (events null)
 | `events.assigned` | boolean | yes |  |  |
 | `events.changes` | boolean | yes |  |  |
 | `events.due` | boolean | yes |  |  |
+
+## set_card_alerts
+
+Be alerted about a card at exact times, on top of any due-date reminders. The card needs no due date. The list replaces the one you had; empty clears it. A card that is done or archived by then does not alert. alert_past: a time has already passed; too_many_alerts: more than 10. Answers as get_card_alerts does. Read them with get_card_alerts first and send them back with yours added: what you leave out is removed.
+
+|  |  |
+|---|---|
+| Route | [`POST /api/boards/{board_id}/cards/{card_id}/alerts`](api.md#post-apiboardsboard_idcardscard_idalerts) |
+| Read only | no |
+| Destructive | no |
+
+**Arguments**
+
+| Field | Type | Required | Limits | Description |
+|---|---|---|---|---|
+| `at` | array of string (date-time) | yes |  | Every moment to be alerted, as RFC 3339 timestamps, 10 at most. Replaces the list; empty clears it. |
+| `board` | string or integer | yes |  | The board's id, or its URL slug (the part after /b/), from list_boards. |
+| `card_id` | integer | yes |  | A card's id, from get_board or find_cards. |
 
 ## set_card_subscription
 

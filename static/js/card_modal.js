@@ -344,7 +344,11 @@ const CardModal = {
     if ( picture && !card.image_at ) body.appendChild( picture );
     const day = this.daySection( card , canEdit );
     if ( day ) body.appendChild( day );
-    body.appendChild( this.dates( card , synced ) );
+    const dates = this.dates( card , synced );
+    if ( !ctx.isGuest && !card.archived ) {
+      dates.appendChild( Dom.el( "div" , { class: "row-actions alert-actions" , children: [ Ui.button( "card.alerts_button" , () => Subscribe.openCard( ctx , card ) , "secondary small" ) ] } ) );
+    }
+    body.appendChild( dates );
     const people = this.assignees( card , canEdit );
     if ( people ) body.appendChild( people );
     const rank = this.rankSection( card );

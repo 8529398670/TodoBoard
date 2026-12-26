@@ -435,15 +435,15 @@ func exportBoardNotifications( tx *db.Tx , user *User , out *PartWriter ) ( err 
 func importBoardNotifications( tx *db.Tx , user *User , in *PartReader , ids *IDMap , options CopyOptions ) ( report PartReport , err error ) {
 	sub := &Subscription{}
 	for in.Next( sub ) {
-		if sub.Kind != subscriptionBoard && sub.Kind != subscriptionCard { return report , BadBundle( "a notification setting in parts/board_notifications.jsonl has no kind this app knows" ) }
+		if sub.Kind != subscriptionBoard && sub.Kind != subscriptionCard && sub.Kind != subscriptionAlerts { return report , BadBundle( "a notification setting in parts/board_notifications.jsonl has no kind this app knows" ) }
 		board_id , found := ids.GetID( "boards" , sub.BoardID )
 		card_id := uint64( 0 )
-		if found && sub.Kind == subscriptionCard { card_id , found = ids.GetID( "cards" , sub.CardID ) }
+		if found && sub.Kind != subscriptionBoard { card_id , found = ids.GetID( "cards" , sub.CardID ) }
 		if found == false {
 			report.Skipped++
 			continue
 		}
-		made := &Subscription{ UserID: user.ID , Kind: sub.Kind , BoardID: board_id , CardID: card_id , Events: sub.Events }
+		made := &Subscription{ UserID: user.ID , Kind: sub.Kind , BoardID: board_id , CardID: card_id , Events: sub.Events , Alerts: sub.Alerts }
 		if err = tx.Put( db.BucketSubscriptions , subscriptionKey( user.ID , made.Kind , board_id , card_id ) , made ); err != nil { return }
 		report.Copied++
 	}

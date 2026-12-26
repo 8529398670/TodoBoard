@@ -87,7 +87,8 @@ image or as one self-contained binary.
   or download); a board as Markdown, as a spreadsheet (formatted .xlsx or
   .csv, one row per card), or as a print layout you save as PDF.
 - **Notifications**, in your browser or through Pushover: due-date reminders
-  (your lead times, your timezone), overdue, assigned to you, shared with you,
+  (your lead times, your timezone), alerts at exact times you pick on a card
+  (with or without a due date), overdue, assigned to you, shared with you,
   and changes to cards you follow. Everyone sets defaults on the account page
   and can override them per board and per card. A board can also send all of
   its activity, gathered into one notification at a time.

@@ -219,6 +219,8 @@ func SaveUserPrefs( store *db.Store , user_id uint64 , prefs *UserPrefs ) ( err 
 const (
 	subscriptionBoard = uint64( 'b' )
 	subscriptionCard  = uint64( 'c' )
+	// One person's alerts for a card. See card_alert.go.
+	subscriptionAlerts = uint64( 'a' )
 )
 
 // Subscription overrides the defaults for one board or one card. It carries
@@ -230,6 +232,8 @@ type Subscription struct {
 	BoardID uint64   `json:"board_id"`
 	CardID  uint64   `json:"card_id"`
 	Events  EventSet `json:"events"`
+	// Alerts is set on the alerts kind alone, and Events on the others.
+	Alerts  []time.Time `json:"alerts,omitempty"`
 }
 
 func subscriptionKey( user_id uint64 , kind uint64 , board_id uint64 , card_id uint64 ) ( key []byte ) {

@@ -10655,6 +10655,177 @@
         ]
       }
     },
+    "/api/boards/{board_id}/cards/{card_id}/alerts": {
+      "get": {
+        "description": "The exact times you asked to be alerted about this card (at), soonest first, with whether push is on and whether anything would reach you. Only you see them, and each leaves the list once it goes off.",
+        "operationId": "get_api_boards_board_id_cards_card_id_alerts",
+        "parameters": [
+          {
+            "description": "The board's id, or its URL slug (the part after /b/), from list_boards.",
+            "in": "path",
+            "name": "board_id",
+            "required": true,
+            "schema": {
+              "oneOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              ]
+            }
+          },
+          {
+            "description": "A card's id, from get_board or find_cards.",
+            "in": "path",
+            "name": "card_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "429": {
+            "$ref": "#/components/responses/E429"
+          },
+          "503": {
+            "$ref": "#/components/responses/E503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "summary": "Your alerts for a card",
+        "tags": [
+          "Notifications"
+        ]
+      },
+      "post": {
+        "description": "Be alerted about a card at exact times, on top of any due-date reminders. The card needs no due date. The list replaces the one you had; empty clears it. A card that is done or archived by then does not alert. alert_past: a time has already passed; too_many_alerts: more than 10. Answers as get_card_alerts does.",
+        "operationId": "post_api_boards_board_id_cards_card_id_alerts",
+        "parameters": [
+          {
+            "description": "The board's id, or its URL slug (the part after /b/), from list_boards.",
+            "in": "path",
+            "name": "board_id",
+            "required": true,
+            "schema": {
+              "oneOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              ]
+            }
+          },
+          {
+            "description": "A card's id, from get_board or find_cards.",
+            "in": "path",
+            "name": "card_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "at": {
+                    "description": "Every moment to be alerted, as RFC 3339 timestamps, 10 at most. Replaces the list; empty clears it.",
+                    "items": {
+                      "format": "date-time",
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "csrf_token": {
+                    "description": "From GET /api/me. Browser sessions only.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "at"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "429": {
+            "$ref": "#/components/responses/E429"
+          },
+          "503": {
+            "$ref": "#/components/responses/E503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "summary": "Set your alerts for a card",
+        "tags": [
+          "Notifications"
+        ]
+      }
+    },
     "/api/boards/{board_id}/cards/{card_id}/checklist": {
       "post": {
         "description": "Add an item to the end of a card's checklist. Returns the card. Needs edit rights on the card.",

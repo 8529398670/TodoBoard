@@ -2,6 +2,7 @@ package routes
 
 import (
 	errors "errors"
+	time "time"
 
 	fiber "github.com/gofiber/fiber/v3"
 
@@ -40,6 +41,11 @@ type boardSubscriptionRequest struct {
 type cardSubscriptionRequest struct {
 	cardPath
 	subscriptionEvents
+}
+
+type cardAlertsRequest struct {
+	cardPath
+	At []time.Time `json:"at" jsonschema_description:"Every moment to be alerted, as RFC 3339 timestamps, 10 at most. Replaces the list; empty clears it." error:"at must be a list of RFC 3339 times"`
 }
 
 // pushUnreachable is TestNotification's 502: the push service could not be
@@ -273,5 +279,55 @@ func ( handlers *Handlers ) setCardSubscription( c fiber.Ctx , in *cardSubscript
 		return
 	}
 	reply = handlers.subscriptionReply( principal , board , card )
+	return
+}
+
+func ( handlers *Handlers ) alertsReply( principal *access.Principal , alerts []time.Time ) ( reply *fiber.Map ) {
+	prefs , _ := models.GetUserPrefs( principal.Store , principal.UserID )
+	reply = &fiber.Map{ "at": alerts , "push_enabled": handlers.Notify.Enabled() , "can_receive": handlers.canReceive( principal.Store , principal.UserID , prefs ) }
+	return
+}
+
+// getCardAlerts is when the caller asked to be alerted about a card.
+//
+// @route("GET /api/boards/{board_id}/cards/{card_id}/alerts", summary="Your alerts for a card",
+//     tag="Notifications",
+//     description="The exact times you asked to be alerted about this card (at), soonest first, with "
+//         "whether push is on and whether anything would reach you. Only you see them, and each leaves "
+//         "the list once it goes off.",
+//     mcp="get_card_alerts", read_only=True,
+// )
+func ( handlers *Handlers ) getCardAlerts( c fiber.Ctx , in *cardPath ) ( reply *fiber.Map , err error ) {
+	principal , board , card , err := handlers.requireCardAt( c , in , access.View )
+	if err != nil { return }
+	reply = handlers.alertsReply( principal , models.CardAlerts( principal.Store , principal.UserID , board.ID , card.ID ) )
+	return
+}
+
+// setCardAlerts replaces the caller's alerts for a card.
+//
+// @route("POST /api/boards/{board_id}/cards/{card_id}/alerts", summary="Set your alerts for a card",
+//     tag="Notifications", errors=(400,),
+//     description="Be alerted about a card at exact times, on top of any due-date reminders. The card "
+//         "needs no due date. The list replaces the one you had; empty clears it. A card that is done or "
+//         "archived by then does not alert. alert_past: a time has already passed; too_many_alerts: more "
+//         "than 10. Answers as get_card_alerts does.",
+//     mcp_note="Read them with get_card_alerts first and send them back with yours added: what you leave out is removed.",
+//     mcp="set_card_alerts",
+// )
+func ( handlers *Handlers ) setCardAlerts( c fiber.Ctx , in *cardAlertsRequest ) ( reply *fiber.Map , err error ) {
+	principal , board , card , err := handlers.requireCardAt( c , &in.cardPath , access.View )
+	if err != nil { return }
+	alerts , set_err := models.SetCardAlerts( principal.Store , principal.UserID , board.ID , card.ID , in.At , time.Now() )
+	switch {
+	case set_err == nil:
+		reply = handlers.alertsReply( principal , alerts )
+	case errors.Is( set_err , models.ErrAlertPast ):
+		err = refuse( fiber.StatusBadRequest , "alert_past" )
+	case errors.Is( set_err , models.ErrTooManyAlerts ):
+		err = refuse( fiber.StatusBadRequest , "too_many_alerts" )
+	default:
+		err = internalFailure( set_err )
+	}
 	return
 }

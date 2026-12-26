@@ -3668,6 +3668,46 @@
         "destructiveHint": false,
         "openWorldHint": false,
         "readOnlyHint": true,
+        "title": "Your alerts for a card"
+      },
+      "description": "The exact times you asked to be alerted about this card (at), soonest first, with whether push is on and whether anything would reach you. Only you see them, and each leaves the list once it goes off.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "board": {
+            "description": "The board's id, or its URL slug (the part after /b/), from list_boards.",
+            "oneOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "minimum": 1,
+                "type": "integer"
+              }
+            ]
+          },
+          "card_id": {
+            "description": "A card's id, from get_board or find_cards.",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "board",
+          "card_id"
+        ],
+        "type": "object"
+      },
+      "name": "get_card_alerts",
+      "route": "GET /api/boards/{board_id}/cards/{card_id}/alerts",
+      "title": "Your alerts for a card"
+    },
+    {
+      "adminOnly": false,
+      "annotations": {
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": true,
         "title": "Your notifications for a card"
       },
       "description": "Which of the card's events reach you and where that comes from (source: your defaults, the board's override or this card's), with whether push is on and whether anything would reach you.",
@@ -4865,6 +4905,55 @@
       "name": "set_board_subscription",
       "route": "POST /api/boards/{board_id}/subscription",
       "title": "Set your notifications for a board"
+    },
+    {
+      "adminOnly": false,
+      "annotations": {
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "Set your alerts for a card"
+      },
+      "description": "Be alerted about a card at exact times, on top of any due-date reminders. The card needs no due date. The list replaces the one you had; empty clears it. A card that is done or archived by then does not alert. alert_past: a time has already passed; too_many_alerts: more than 10. Answers as get_card_alerts does. Read them with get_card_alerts first and send them back with yours added: what you leave out is removed.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "description": "Every moment to be alerted, as RFC 3339 timestamps, 10 at most. Replaces the list; empty clears it.",
+            "items": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "board": {
+            "description": "The board's id, or its URL slug (the part after /b/), from list_boards.",
+            "oneOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "minimum": 1,
+                "type": "integer"
+              }
+            ]
+          },
+          "card_id": {
+            "description": "A card's id, from get_board or find_cards.",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "at",
+          "board",
+          "card_id"
+        ],
+        "type": "object"
+      },
+      "name": "set_card_alerts",
+      "route": "POST /api/boards/{board_id}/cards/{card_id}/alerts",
+      "title": "Set your alerts for a card"
     },
     {
       "adminOnly": false,

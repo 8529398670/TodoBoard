@@ -308,3 +308,54 @@ func TestNoRemindersOnArchivedBoard( t *testing.T ) {
 	drain( service )
 	if mock.count() != 1 { t.Errorf( "unarchived, the reminder comes, got %d" , mock.count() ) }
 }
+
+// An alert goes out at its time, once, with no due date and with due-date
+// reminders off; not for a finished card, nor for someone off the board.
+func TestCardAlerts( t *testing.T ) {
+	service , mock , store := setup( t )
+	owner , _ := models.CreateUser( store , "Owner" , models.RoleAdmin )
+	bob , _ := models.CreateUser( store , "Bob" , models.RoleUser )
+	withKey( t , store , owner.ID )
+	withKey( t , store , bob.ID )
+	board , _ := models.CreateBoard( store , owner.ID , "Lab" , []string{ "To do" } )
+	models.SetMember( store , board.ID , bob.ID , models.BoardRoleViewer )
+	card , _ := models.CreateCard( store , board.ID , board.Lists[ 0 ].ID , "Report" , nil , owner.ID , "Owner" )
+	models.SetCardSubscription( store , owner.ID , board.ID , card.ID , &models.EventSet{} )
+
+	start := time.Date( 2026 , 11 , 2 , 15 , 0 , 0 , 0 , time.UTC )
+	clock := start
+	service.now = func() time.Time { return clock }
+	set := func( user_id uint64 , at time.Time ) {
+		t.Helper()
+		if _ , err := models.SetCardAlerts( store , user_id , board.ID , card.ID , []time.Time{ at } , clock ); err != nil { t.Fatal( err ) }
+	}
+	check := func( want int , why string ) {
+		t.Helper()
+		service.checkAlerts()
+		drain( service )
+		if mock.count() != want { t.Fatalf( "%s: sent %d, expected %d" , why , mock.count() , want ) }
+	}
+
+	set( owner.ID , start.Add( 7 * time.Minute ) )
+	clock = start.Add( 6 * time.Minute )
+	check( 0 , "a minute early" )
+	clock = start.Add( 7 * time.Minute )
+	check( 1 , "on time" )
+	check( 1 , "again" )
+	if got := mock.last(); got[ "title" ] != "Alert: Report" || got[ "message" ] != "Lab › To do — Mon 2 Nov 15:07" { t.Errorf( "wording: %v" , got ) }
+
+	set( bob.ID , clock.Add( time.Minute ) )
+	models.SetMember( store , board.ID , bob.ID , "" )
+	clock = clock.Add( time.Minute )
+	check( 1 , "someone taken off the board" )
+
+	set( owner.ID , clock.Add( time.Minute ) )
+	clock = clock.Add( 48 * time.Hour )
+	check( 1 , "long past" )
+
+	set( owner.ID , clock.Add( time.Minute ) )
+	done := true
+	models.PatchCard( store , board.ID , card.ID , &models.CardPatch{ Done: &done } , "Owner" )
+	clock = clock.Add( time.Minute )
+	check( 1 , "a finished card" )
+}

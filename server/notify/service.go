@@ -191,6 +191,7 @@ func ( service *Service ) Start() {
 	}
 	go service.flushLoop()
 	go service.scheduleLoop()
+	go service.alertLoop()
 	log.Printf( "[notify] on through %s, checking due dates every %s" , strings.Join( names , " and " ) , service.cfg.DueCheckInterval )
 }
 

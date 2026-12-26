@@ -1,10 +1,12 @@
 package routes
 
 import (
+	fmt "fmt"
 	json "encoding/json"
 	http "net/http"
 	strings "strings"
 	testing "testing"
+	time "time"
 
 	models "todoboard/server/models"
 )
@@ -106,4 +108,27 @@ func TestSavingNotificationsPushoverKey( t *testing.T ) {
 			t.Fatalf( "sent %q: key is %q" , step.sent , prefs.PushoverUserKey )
 		}
 	}
+}
+
+func TestCardAlertRoutes( t *testing.T ) {
+	fixture := newKeyBoards( t )
+	key , _ := fixture.key( t , "" )
+	board , err := models.CreateBoard( fixture.store , fixture.member.ID , "Mine" , []string{ "To do" } )
+	if err != nil { t.Fatal( err ) }
+	card , err := models.CreateCard( fixture.store , board.ID , board.Lists[ 0 ].ID , "Call" , nil , fixture.member.ID , "Member" )
+	if err != nil { t.Fatal( err ) }
+	path := fmt.Sprintf( "/api/boards/%d/cards/%d/alerts" , board.ID , card.ID )
+	at := time.Now().Add( 26 * time.Hour ).UTC().Truncate( time.Minute ).Format( time.RFC3339 )
+
+	if status , text := fixture.call( t , http.MethodPost , path , key , "" , `{"at":["` + at + `"]}` ); status != http.StatusOK || strings.Contains( text , at ) == false { t.Fatalf( "set: %d %s" , status , text ) }
+	if status , text := fixture.call( t , http.MethodGet , path , key , "" , "" ); status != http.StatusOK || strings.Contains( text , at ) == false { t.Fatalf( "get: %d %s" , status , text ) }
+	if status , text := fixture.call( t , http.MethodPost , path , key , "" , `{"at":["2020-01-01T09:00:00Z"]}` ); status != http.StatusBadRequest || strings.Contains( text , "alert_past" ) == false { t.Errorf( "past: %d %s" , status , text ) }
+	if status , text := fixture.call( t , http.MethodPost , path , key , "" , `{"at":["tomorrow"]}` ); status != http.StatusBadRequest { t.Errorf( "not a time: %d %s" , status , text ) }
+	if status , text := fixture.call( t , http.MethodPost , path , key , "" , `{"at":[]}` ); status != http.StatusOK || strings.Contains( text , `"at":[]` ) == false { t.Errorf( "clear: %d %s" , status , text ) }
+
+	theirs , err := models.CreateBoard( fixture.store , fixture.owner.ID , "Private" , []string{ "To do" } )
+	if err != nil { t.Fatal( err ) }
+	hidden , err := models.CreateCard( fixture.store , theirs.ID , theirs.Lists[ 0 ].ID , "Secret" , nil , fixture.owner.ID , "Owner" )
+	if err != nil { t.Fatal( err ) }
+	if status , _ := fixture.call( t , http.MethodPost , fmt.Sprintf( "/api/boards/%d/cards/%d/alerts" , theirs.ID , hidden.ID ) , key , "" , `{"at":["` + at + `"]}` ); status < 400 { t.Errorf( "a card they cannot see: %d" , status ) }
 }

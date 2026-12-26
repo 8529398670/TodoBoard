@@ -6112,6 +6112,8 @@ The disk, and each instance's share
 
 | Method | Path | Summary | Who may call |
 |---|---|---|---|
+| GET | [`/api/boards/{board_id}/cards/{card_id}/alerts`](#get-apiboardsboard_idcardscard_idalerts) | Your alerts for a card | browser session or API key, anyone signed in |
+| POST | [`/api/boards/{board_id}/cards/{card_id}/alerts`](#post-apiboardsboard_idcardscard_idalerts) | Set your alerts for a card | browser session or API key, anyone signed in |
 | GET | [`/api/boards/{board_id}/cards/{card_id}/subscription`](#get-apiboardsboard_idcardscard_idsubscription) | Your notifications for a card | browser session or API key, anyone signed in |
 | POST | [`/api/boards/{board_id}/cards/{card_id}/subscription`](#post-apiboardsboard_idcardscard_idsubscription) | Set your notifications for a card | browser session or API key, anyone signed in |
 | GET | [`/api/boards/{board_id}/subscription`](#get-apiboardsboard_idsubscription) | Your notifications for a board | browser session or API key, anyone signed in |
@@ -6122,6 +6124,59 @@ The disk, and each instance's share
 | GET | [`/api/notify/prefs`](#get-apinotifyprefs) | Your notification settings | browser session or API key, anyone signed in |
 | POST | [`/api/notify/prefs`](#post-apinotifyprefs) | Save your notification settings | browser session or API key, anyone signed in |
 | POST | [`/api/notify/test`](#post-apinotifytest) | Send yourself a test notification | browser session or API key, anyone signed in |
+
+### GET /api/boards/{board_id}/cards/{card_id}/alerts
+
+Your alerts for a card
+
+The exact times you asked to be alerted about this card (at), soonest first, with whether push is on and whether anything would reach you. Only you see them, and each leaves the list once it goes off.
+
+|  |  |
+|---|---|
+| Who may call | browser session or API key, anyone signed in |
+| MCP tool | [`get_card_alerts`](mcp.md#get_card_alerts) |
+| Errors | 400, 401, 429, 503 |
+
+**Parameters**
+
+| Name | In | Type | Required | Limits | Description |
+|---|---|---|---|---|---|
+| `board_id` | path | string or integer | yes |  | The board's id, or its URL slug (the part after /b/), from list_boards. |
+| `card_id` | path | integer | yes |  | A card's id, from get_board or find_cards. |
+
+**Reply 200**: Success
+
+An empty object.
+
+### POST /api/boards/{board_id}/cards/{card_id}/alerts
+
+Set your alerts for a card
+
+Be alerted about a card at exact times, on top of any due-date reminders. The card needs no due date. The list replaces the one you had; empty clears it. A card that is done or archived by then does not alert. alert_past: a time has already passed; too_many_alerts: more than 10. Answers as get_card_alerts does.
+
+|  |  |
+|---|---|
+| Who may call | browser session or API key, anyone signed in |
+| MCP tool | [`set_card_alerts`](mcp.md#set_card_alerts) |
+| Errors | 400, 401, 403, 429, 503 |
+
+**Parameters**
+
+| Name | In | Type | Required | Limits | Description |
+|---|---|---|---|---|---|
+| `board_id` | path | string or integer | yes |  | The board's id, or its URL slug (the part after /b/), from list_boards. |
+| `card_id` | path | integer | yes |  | A card's id, from get_board or find_cards. |
+
+**Request body**
+
+| Field | Type | Required | Limits | Description |
+|---|---|---|---|---|
+| `at` | array of string (date-time) | yes |  | Every moment to be alerted, as RFC 3339 timestamps, 10 at most. Replaces the list; empty clears it. |
+| `csrf_token` | string | no |  | From GET /api/me. Browser sessions only. |
+
+**Reply 200**: Success
+
+An empty object.
 
 ### GET /api/boards/{board_id}/cards/{card_id}/subscription
 

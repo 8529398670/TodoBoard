@@ -16,7 +16,8 @@ import (
 // link still finds it, and takes its comments and pictures along. Labels are
 // matched on the new board by name (made there when missing), assignees are
 // kept only if they are on that board, and per-person shares, subscriptions
-// and share links are dropped, being about the board it left.
+// and share links are dropped, being about the board it left. Alerts go with
+// it for the people on the new board.
 //
 // Copy makes a new card on any board, the same one included, from the
 // card's content, comments and pictures. It can be linked to the original:
@@ -451,6 +452,7 @@ func SendCard( store *db.Store , board_id uint64 , card_id uint64 , place Transf
 
 		// What belonged to the old board goes.
 		if tx_err = detachCardTx( tx , card ); tx_err != nil { return }
+		if tx_err = sendAlertsTx( tx , from , dst ); tx_err != nil { return }
 		card.SharedWith = map[uint64]string{}
 		card.LabelIDs = mapLabels( src , dst , card.LabelIDs )
 		card.Assignees = keepMembers( dst , card.Assignees )

@@ -3,6 +3,7 @@ package routes
 import (
 	bytes "bytes"
 	testing "testing"
+	time "time"
 
 	fiber "github.com/gofiber/fiber/v3"
 
@@ -95,6 +96,8 @@ func newBoardWorld( t *testing.T , store *db.Store , alice *models.User ) ( worl
 	must( models.SetBoardSubscription( store , alice.ID , world.solo.ID , &models.EventSet{ Due: true , Changes: true } ) )
 	must( models.SetCardSubscription( store , alice.ID , world.solo.ID , world.first.ID , &models.EventSet{ Assigned: true } ) )
 	must( models.SetBoardSubscription( store , alice.ID , world.bobs.ID , &models.EventSet{ Due: true } ) )
+	_ , err = models.SetCardAlerts( store , alice.ID , world.solo.ID , world.first.ID , []time.Time{ time.Now().Add( time.Hour ) } , time.Now() )
+	must( err )
 
 	prefs := models.DefaultUserPrefs()
 	prefs.Timezone , prefs.PushoverUserKey , prefs.NumberCards = "Europe/London" , "abcdefghijklmnopqrstuvwxyz0123" , true
@@ -185,6 +188,7 @@ func checkArrived( t *testing.T , source *db.Store , target *db.Store , moved_id
 	// Notifications on the new ids; Bob's board's stayed behind.
 	if got := models.GetBoardSubscription( target , moved_id , solo.ID ); got == nil || got.Due == false || got.Changes == false { t.Fatalf( "board subscription %+v" , got ) }
 	if got := models.GetCardSubscription( target , moved_id , solo.ID , first.ID ); got == nil || got.Assigned == false { t.Fatalf( "card subscription %+v" , got ) }
+	if got := models.CardAlerts( target , moved_id , solo.ID , first.ID ); len( got ) != 1 { t.Fatalf( "card alerts %v" , got ) }
 
 	prefs , err := models.GetUserPrefs( target , moved_id )
 	if err != nil { t.Fatal( err ) }
@@ -226,7 +230,7 @@ func TestAMoveTakesTheBoardsTheAccountOwns( t *testing.T ) {
 	status , reply := send( t , owner , movePath( fixture.store.Scope() , fixture.alice.ID ) , fiber.Map{ "to_iid": to.IID } )
 	if status != fiber.StatusOK || reply[ "source_deleted" ] != true { t.Fatalf( "%d %v" , status , reply ) }
 	if got := part( t , reply , "boards" ); got[ "imported" ] != float64( 2 ) { t.Fatalf( "%v" , reply ) }
-	if got := part( t , reply , "board_notifications" ); got[ "imported" ] != float64( 2 ) { t.Fatalf( "%v" , reply ) }
+	if got := part( t , reply , "board_notifications" ); got[ "imported" ] != float64( 3 ) { t.Fatalf( "%v" , reply ) }
 	if got := part( t , reply , "folders" ); got[ "imported" ] != float64( 2 ) { t.Fatalf( "%v" , reply ) }
 	if got := part( t , reply , "preferences" ); got[ "imported" ] != float64( 1 ) { t.Fatalf( "%v" , reply ) }
 	behind := notTransferred( t , reply[ "not_transferred" ] )
